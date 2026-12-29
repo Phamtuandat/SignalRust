@@ -6,7 +6,7 @@ SignalRust controls lighting over USB HID. It samples colors from a 2D canvas at
 
 Extract the Windows x64 release to the folder you want to keep and open `signalrust-tray.exe`. SignalRust opens Studio in your default browser using a local-only connection managed by the tray app. If the default browser fails to open Studio, SignalRust can open it in an installed copy of Chrome or Firefox. [Download the Windows x64 release](https://github.com/Phamtuandat/SignalRust/releases/latest)
 
-- **Effects** lists the configured local Lightscripts. Select an effect, render its preview, adjust its parameters, and choose an output layout and frame rate. **Save** updates the TOML profile. **Apply & play** saves it and starts the effect on the devices in that layout.
+- **Effects** lists the configured local Lightscripts. Select an effect, render its preview, adjust its parameters, and choose an output layout and frame rate. **Save** updates the TOML profile. **Apply & play** saves it and starts the effect on the devices in that layout. On Windows, Studio uses the primary display and the default audio output for effects that need these inputs when the profile leaves them unset.
 - **Layout** opens the built-in editor for the active layout. Move devices or strip points, adjust LED counts and brightness, and save to the current layout file. Apply the effect again to use the new layout during playback.
 - **Devices** lists recognized USB HID endpoints. **Settings** selects a packaged playback profile and shows its resource paths and Windows tray preferences.
 

@@ -118,18 +118,36 @@ pub fn effects(path: &Path) -> io::Result<Vec<Value>> {
 pub fn preview(path: &Path, draft: Draft) -> io::Result<Vec<u8>> {
     let mut config = Config::read(path)?;
     let script = validate_draft(&config, &draft)?;
+    let (screen, audio) = missing_inputs(&config, &script)?;
+    if screen {
+        config.screen = Some(crate::screen::Config::Desktop {
+            monitor: 0,
+            fps: 20,
+        });
+    }
+    if audio {
+        config.audio = Some(crate::audio::Config::Loopback);
+    }
     config.playback.as_mut().unwrap().fps = draft.fps;
     crate::resource_commands::render_png(&config, &script, 12)
 }
 
 pub fn apply(path: &Path, draft: Draft) -> io::Result<()> {
     let config = Config::read(path)?;
-    validate_draft(&config, &draft)?;
+    let script = validate_draft(&config, &draft)?;
+    let (screen, audio) = missing_inputs(&config, &script)?;
     let original = fs::read_to_string(path)?;
     let mut doc: DocumentMut = original
         .trim_start_matches('\u{feff}')
         .parse()
         .map_err(io::Error::other)?;
+    for (needed, key, source) in [(screen, "screen", "desktop"), (audio, "audio", "loopback")] {
+        if needed {
+            let mut input = Table::new();
+            input.insert("source", value(source));
+            doc[key] = Item::Table(input);
+        }
+    }
     let playback = doc
         .get_mut("playback")
         .and_then(Item::as_table_like_mut)
@@ -204,6 +222,18 @@ fn validate_draft(config: &Config, draft: &Draft) -> io::Result<Script> {
         ));
     }
     Ok(script)
+}
+
+fn missing_inputs(config: &Config, script: &Script) -> io::Result<(bool, bool)> {
+    let screen = script.needs_screen && config.screen.is_none();
+    let audio = script.needs_audio && config.audio.is_none();
+    if !cfg!(windows) && (screen || audio) {
+        let input = if screen { "screen" } else { "audio" };
+        return Err(invalid(format!(
+            "Choose a profile with a [{input}] input for this effect"
+        )));
+    }
+    Ok((screen, audio))
 }
 
 pub fn layout(path: &Path) -> io::Result<Value> {

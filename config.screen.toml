@@ -1,0 +1,11 @@
+[signalrgb]
+source = "artifacts/unpacked/VortxEngine-2.5.86-full.nupkg"
+
+[playback]
+layout = "layouts/cmk75.json"
+effect = "Dynamic/Screen Ambience.html"
+fps = 30
+
+[screen]
+source = "image"
+path = "fixtures/ambience-test.png"

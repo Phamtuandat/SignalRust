@@ -1,0 +1,11 @@
+[signalrgb]
+source = "installed"
+
+[playback]
+layout = "layouts/cmk75.json"
+effect = "Static/Rainbow.html"
+fps = 30
+
+[playback.parameters]
+speed = 50
+vertical = false

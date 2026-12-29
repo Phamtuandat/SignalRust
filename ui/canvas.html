@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Canvas · SignalRust</title>
+<style>
+  :root{color-scheme:dark;font:15px/1.45 system-ui,sans-serif;--text:#ecf2f2;--muted:#a3b3b8;--panel:#171e23;--line:#344047;--accent:#92ecda}
+  *{box-sizing:border-box} [hidden]{display:none!important} body{margin:0;background:#10161a;color:var(--text)}
+  main{max-width:1220px;margin:auto;padding:clamp(16px,4vw,48px)}
+  header{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:24px}
+  h1{margin:0;font-size:clamp(25px,4vw,38px);letter-spacing:-.045em} h2{font-size:16px;margin:0 0 12px}
+  p{color:var(--muted);margin:4px 0 0} small{color:var(--muted)}
+  .workspace{display:grid;grid-template-columns:minmax(0,1fr) 265px;gap:18px;align-items:start}
+  section,aside{border:1px solid var(--line);border-radius:14px;background:var(--panel);min-width:0}
+  section{overflow:hidden} aside{padding:18px;display:grid;gap:18px}
+  .bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px}
+  canvas{width:100%;display:block;touch-action:none;background:#111a21;cursor:crosshair}
+  button,select,input{font:inherit} button,select,input[type=number]{background:#222d33;color:inherit;border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-width:0}
+  button{cursor:pointer} button:disabled{opacity:.5;cursor:default} button.primary{background:var(--accent);color:#0e2520;border-color:transparent;font-weight:650;white-space:nowrap}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+  input[type=range]{accent-color:var(--accent);width:100%;margin:6px 0 0}
+  label{display:grid;gap:4px;color:var(--muted)} .row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+  .zones{display:grid;gap:6px} .zones button{text-align:left;display:flex;justify-content:space-between}
+  .zones button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+  #status{min-height:1.45em;margin:10px 0 0;color:var(--accent)}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+  @media(max-width:760px){.workspace{grid-template-columns:1fr} aside{grid-template-columns:repeat(auto-fit,minmax(175px,1fr))}}
+</style>
+<main>
+  <header>
+    <div><h1>Canvas SignalRust</h1><p id="device"></p></div>
+    <div class="actions"><button id="open-layout">Mở layout</button><button class="primary" id="save">Lưu layout JSON</button></div>
+    <input id="layout-file" type="file" accept=".json,application/json" hidden>
+  </header>
+  <div class="workspace">
+    <section aria-label="Xem trước bố trí LED">
+      <div class="bar"><small id="dimensions"></small><button id="animation">Tạm dừng</button></div>
+      <canvas id="stage" aria-label="Bố trí thiết bị và LED. Kéo để đổi vị trí, dùng tay nắm để xoay hoặc chỉnh kích thước."></canvas>
+      <div class="bar"><small id="stage-hint">Kéo điểm LED hoặc nhập tọa độ ở bảng bên cạnh.</small></div>
+    </section>
+    <aside>
+      <div id="port-controls"><h2>Cổng LED</h2><div class="zones" id="zones"></div>
+        <div class="row"><select id="available" aria-label="Chọn cổng để thêm"></select><button id="add">Thêm cổng</button></div>
+      </div>
+      <div id="path-controls"><h2>Đường LED</h2>
+        <label>Số LED <input id="count" type="number" min="1" step="1"></label>
+        <div class="row"><label>Điểm <select id="vertex"></select></label><button id="remove">Bỏ cổng</button></div>
+        <div class="row"><label>X <input id="x" type="number" min="0"></label><label>Y <input id="y" type="number" min="0"></label></div>
+        <div class="row"><button id="add-vertex">Thêm điểm</button><button id="remove-vertex">Xóa điểm</button></div>
+      </div>
+      <div id="keyboard-controls" hidden>
+        <h2>Bàn phím CMK75</h2>
+        <small>81 phím minh họa · 1 vùng RGB</small>
+        <div class="row"><label>Tâm X <input id="board-x" type="number" min="0"></label><label>Tâm Y <input id="board-y" type="number" min="0"></label></div>
+        <div class="row"><label>Chiều rộng <input id="board-width" type="number" min="8"></label><label>Góc xoay (°) <input id="board-angle" type="number" min="-180" max="180"></label></div>
+        <label><span><input id="board-flip" type="checkbox"> Lật ngang</span></label>
+        <button id="remove-keyboard">Bỏ bàn phím</button>
+      </div>
+      <button id="add-keyboard" hidden>Thêm bàn phím CMK75</button>
+      <div><label>Độ sáng <output id="percent"></output><input id="brightness" type="range" min="0" max="100"></label></div>
+    </aside>
+  </div>
+  <p id="status" role="status"></p>
+</main>
+<script type="application/json" id="initial"><!-- CANVAS_DATA --></script>
+<script>
+  const byId = id => document.getElementById(id);
+  const initial = JSON.parse(byId('initial').textContent);
+  const effect = initial.effect;
+  let layout, width, height, msi, keyboardOnly, ports;
+  const stage = byId('stage');
+  const ctx = stage.getContext('2d');
+  const solid = effect === 'rainbow' ? null : effect.replace('#','').match(/../g).map(part => parseInt(part,16));
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, Math.round(value)));
+  let selected = 0, vertex = 0, drag = null, playing = !solid, phase = 0, lastTime = null;
+  let boardSelected = false;
+  let sampled = [];
+
+  function configure(next) {
+    layout = next;
+    [width, height] = layout.size;
+    msi = layout.device === 'msi';
+    keyboardOnly = layout.device === 'keyboard';
+    ports = keyboardOnly ? [] : msi ? ['jargb1','jargb2','jrgb1'] : ['channel1','channel2'];
+    layout.zones ??= [];
+    selected = 0; vertex = 0; drag = null; boardSelected = Boolean(layout.keyboard);
+    stage.style.aspectRatio = `${width} / ${height}`;
+    const base = msi ? 'MSI Mystic Light MS-7D99' : 'Corsair Lighting Node Pro';
+    byId('device').textContent = keyboardOnly ? 'FL-Esports CMK75' : layout.keyboard ? `${base} + CMK75` : base;
+    byId('port-controls').hidden = keyboardOnly;
+    byId('path-controls').hidden = keyboardOnly;
+    byId('keyboard-controls').hidden = !layout.keyboard;
+    byId('add-keyboard').hidden = Boolean(layout.keyboard) || Math.max(width,height) < 8;
+    byId('remove-keyboard').hidden = keyboardOnly;
+    byId('stage-hint').textContent = layout.keyboard
+      ? 'Kéo bàn phím để di chuyển. Dùng điểm tròn để xoay và điểm vuông để đổi kích thước.'
+      : 'Kéo điểm LED hoặc nhập tọa độ ở bảng bên cạnh.';
+    byId('dimensions').textContent = `${width} × ${height} · ${effect}`;
+    sync();
+  }
+
+  function checkLayout(next) {
+    const within = (n,min,max) => Number.isInteger(n) && n >= min && n <= max;
+    const keys = (obj, allowed) => obj && typeof obj === 'object' && !Array.isArray(obj)
+      && Object.keys(obj).every(key => allowed.includes(key));
+    const pair = value => Array.isArray(value) && value.length === 2;
+    if (!keys(next,['device','size','brightness','zones','keyboard'])
+      || !['msi','corsair','keyboard'].includes(next.device) || !pair(next.size)
+      || !next.size.every(n => within(n,2,4096)) || !within(next.brightness,0,100)) return false;
+    const inside = point => pair(point) && point.every((n,i) => within(n,0,next.size[i]-1));
+    const zones = next.zones ?? [];
+    const caps = next.device === 'msi' ? {jargb1:120,jargb2:120,jrgb1:1}
+      : next.device === 'corsair' ? {channel1:204,channel2:204} : {};
+    if (!Array.isArray(zones) || zones.length > Object.keys(caps).length
+      || (next.device !== 'keyboard' && zones.length === 0)
+      || !zones.every(zone => keys(zone,['port','path','leds']) && Object.hasOwn(caps,zone.port)
+        && within(zone.leds,1,caps[zone.port]) && Array.isArray(zone.path)
+        && within(zone.path.length,1,512) && zone.path.every(inside))
+      || new Set(zones.map(zone => zone.port)).size !== zones.length
+      || (next.device === 'corsair' && zones.reduce((n,zone) => n+zone.leds,0)>204)) return false;
+    const board = next.keyboard;
+    if (board == null) return next.device !== 'keyboard';
+    if (!keys(board,['center','width','rotation','flip']) || !inside(board.center)
+      || !within(board.width,8,Math.max(...next.size)) || !within(board.rotation ?? 0,-180,180)
+      || typeof (board.flip ?? false) !== 'boolean') return false;
+    board.rotation ??= 0; board.flip ??= false;
+    return true;
+  }
+
+  function sample(zone) {
+    const pairs = zone.path.slice(1).map((end, i) => {
+      const begin = zone.path[i];
+      return {begin, end, length: Math.hypot(end[0]-begin[0], end[1]-begin[1])};
+    });
+    const total = pairs.reduce((sum, pair) => sum + pair.length, 0);
+    return Array.from({length:zone.leds}, (_, index) => {
+      let distance = index * total / Math.max(1, zone.leds - 1);
+      for (const {begin, end, length} of pairs) {
+        if (length && distance <= length) return begin.map((start, axis) => start + (end[axis]-start)*distance/length);
+        distance -= length;
+      }
+      return zone.path.at(-1);
+    });
+  }
+
+  function sync() {
+    sampled = layout.zones.map(sample);
+    if (!keyboardOnly) syncZones();
+    if (layout.keyboard) syncKeyboard();
+    byId('brightness').value = layout.brightness;
+    byId('percent').value = `${layout.brightness}%`;
+    byId('animation').disabled = Boolean(solid);
+    byId('animation').textContent = playing ? 'Tạm dừng' : 'Phát';
+  }
+
+  function syncZones() {
+    const zone = layout.zones[selected];
+    byId('zones').replaceChildren(...layout.zones.map(({port, leds}, index) => {
+      const button = document.createElement('button');
+      button.textContent = `${port.toUpperCase()} · ${leds} LED`;
+      button.setAttribute('aria-pressed', index === selected);
+      button.onclick = () => { selected = index; vertex = 0; boardSelected = false; sync(); };
+      return button;
+    }));
+    byId('available').replaceChildren(...ports.filter(port => !layout.zones.some(zone => zone.port === port))
+      .map(port => new Option(port.toUpperCase(), port)));
+    byId('add').disabled = !byId('available').options.length;
+    byId('count').max = zone.port === 'jrgb1' ? 1 : msi ? 120
+      : 204 - layout.zones.reduce((sum,z) => sum + (z === zone ? 0 : z.leds), 0);
+    byId('count').value = zone.leds;
+    byId('count').disabled = zone.port === 'jrgb1';
+    byId('vertex').replaceChildren(...zone.path.map((_, index) => new Option(index + 1,index)));
+    byId('vertex').value = vertex;
+    syncCoordinates();
+    byId('remove').disabled = layout.zones.length === 1;
+    byId('remove-vertex').disabled = zone.path.length === 1;
+    byId('add-vertex').disabled = zone.port === 'jrgb1' || zone.path.length === 512;
+  }
+
+  function syncCoordinates() {
+    const point = layout.zones[selected].path[vertex];
+    byId('x').max = width - 1;
+    byId('y').max = height - 1;
+    byId('x').value = point[0];
+    byId('y').value = point[1];
+  }
+
+  function color(x,y) {
+    const hue = (Math.floor(560*x/(width-1) + 208*y/(height-1)) + Math.floor(phase)) % 768;
+    const ramp = hue % 256;
+    const rgb = solid ?? (hue < 256 ? [255-ramp,ramp,0] : hue < 512 ? [0,255-ramp,ramp] : [ramp,0,255-ramp]);
+    return `rgb(${rgb.map(channel => Math.floor(channel*layout.brightness/100)).join(' ')})`;
+  }
+
+  function syncKeyboard() {
+    const board = layout.keyboard;
+    byId('board-x').max = width - 1;
+    byId('board-y').max = height - 1;
+    byId('board-width').max = Math.max(width,height);
+    byId('board-x').value = board.center[0];
+    byId('board-y').value = board.center[1];
+    byId('board-width').value = board.width;
+    byId('board-angle').value = board.rotation;
+    byId('board-flip').checked = board.flip;
+  }
+
+  const keyRows = [
+    ['Esc',...Array.from({length:12},(_,i)=>`F${i+1}`),'Del'],
+    ['`',...'1234567890','-','=','Back','Home'],
+    ['Tab',...'QWERTYUIOP','[',']','\\','PgUp'],
+    ['Caps',...'ASDFGHJKL',';',"'",'Enter','PgDn'],
+    ['Shift',...'ZXCVBNM',',','.','/','Shift','↑','End'],
+    ['Ctrl','Win','Alt','Space','Alt','Fn','←','↓','→']
+  ];
+  const keyWidth = key => ({Back:1.8,Tab:1.45,Caps:1.65,Enter:2.05,Shift:1.95,Space:5.8}[key] ?? 1);
+  const rowWidths = keyRows.map(row => row.reduce((sum,key)=>sum+keyWidth(key),0));
+  const maxRowWidth = Math.max(...rowWidths);
+  const boardHalf = board => [board.width/2,board.width*.19];
+  const angle = board => board.rotation*Math.PI/180;
+
+  function paintKeyboard(sx,sy) {
+    const board = layout.keyboard;
+    const [halfWidth,halfHeight] = boardHalf(board);
+    const [centerX,centerY] = board.center;
+    // The HID backend controls one zone. Every illustrated key shares that sample.
+    const backlight = color(centerX,centerY);
+    ctx.save();
+    ctx.scale(sx,sy);
+    ctx.translate(centerX+.5,centerY+.5);
+    ctx.rotate(angle(board));
+    ctx.scale(board.flip ? -1 : 1,1);
+    ctx.fillStyle = '#1b2229'; ctx.strokeStyle = boardSelected ? '#a1f3e2' : '#526268';
+    ctx.lineWidth = .24;
+    ctx.beginPath(); ctx.roundRect(-halfWidth,-halfHeight,2*halfWidth,2*halfHeight,halfHeight*.15); ctx.fill(); ctx.stroke();
+    const stepX = board.width*.94/maxRowWidth, stepY = halfHeight*.28;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = `${stepY*.33}px system-ui`;
+    keyRows.forEach((row,rowIndex) => {
+      let x = -halfWidth+board.width*.03;
+      const y = -halfHeight+halfHeight*.15+rowIndex*stepY;
+      for (const key of row) {
+        const keySize = keyWidth(key)*stepX;
+        ctx.beginPath(); ctx.roundRect(x,y,keySize-stepX*.10,stepY*.86,stepY*.13);
+        ctx.fillStyle = backlight; ctx.fill();
+        ctx.strokeStyle = '#a6bdc06b'; ctx.lineWidth = .11; ctx.stroke();
+        if (board.width >= 35) {
+          ctx.save(); ctx.translate(x+keySize*.45,y+stepY*.45); ctx.scale(board.flip ? -1 : 1,1);
+          ctx.fillStyle = '#e6efef'; ctx.fillText(key.length > 5 ? key.slice(0,4) : key,0,0); ctx.restore();
+        }
+        x += keySize;
+      }
+    });
+    ctx.beginPath(); ctx.arc(halfWidth*.90,-halfHeight*.68,stepY*.31,0,2*Math.PI); ctx.fillStyle = '#26313a'; ctx.fill(); ctx.stroke();
+    ctx.restore();
+
+    if (boardSelected) {
+      ctx.save(); ctx.scale(sx,sy); ctx.translate(centerX+.5,centerY+.5); ctx.rotate(angle(board));
+      const handle = Math.max(1.25,1.8/sx);
+      ctx.strokeStyle = '#a1f3e2'; ctx.fillStyle = '#a1f3e2'; ctx.lineWidth = .24;
+      ctx.beginPath(); ctx.moveTo(0,-halfHeight); ctx.lineTo(0,-halfHeight-4); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0,-halfHeight-4,handle,0,2*Math.PI); ctx.fill();
+      ctx.fillRect(halfWidth-handle,halfHeight-handle,2*handle,2*handle);
+      ctx.restore();
+    }
+  }
+
+  function paint(time) {
+    if (playing && lastTime !== null) phase = (phase + (time-lastTime)*.09) % 768;
+    lastTime = time;
+    const rect = stage.getBoundingClientRect();
+    const scale = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(rect.width*scale), h = Math.round(rect.height*scale);
+    if (stage.width !== w || stage.height !== h) { stage.width = w; stage.height = h; }
+    const sx = w/width, sy = h/height;
+    ctx.fillStyle = '#111a21'; ctx.fillRect(0,0,w,h);
+    ctx.strokeStyle = '#25323b'; ctx.lineWidth = scale;
+    ctx.beginPath();
+    for (let col = 1; col < 16; col++) { ctx.moveTo(w*col/16,0); ctx.lineTo(w*col/16,h); }
+    for (let row = 1; row < 9; row++) { ctx.moveTo(0,h*row/9); ctx.lineTo(w,h*row/9); }
+    ctx.stroke();
+    layout.zones.forEach(({path}, index) => {
+      ctx.beginPath();
+      path.forEach(([x,y], i) => { if (i) ctx.lineTo((x+.5)*sx,(y+.5)*sy); else ctx.moveTo((x+.5)*sx,(y+.5)*sy); });
+      ctx.strokeStyle = index === selected ? '#82a8a8' : '#49616b'; ctx.stroke();
+      for (const [x,y] of sampled[index]) {
+        ctx.beginPath(); ctx.arc((x+.5)*sx,(y+.5)*sy,3*scale,0,2*Math.PI);
+        ctx.fillStyle = color(x,y); ctx.fill();
+      }
+      if (index === selected && !boardSelected) path.forEach(([x,y], i) => {
+        ctx.beginPath(); ctx.arc((x+.5)*sx,(y+.5)*sy,7*scale,0,2*Math.PI);
+        ctx.strokeStyle = i === vertex ? '#b7fff2' : '#789399'; ctx.stroke();
+      });
+    });
+    if (layout.keyboard) paintKeyboard(sx,sy);
+    requestAnimationFrame(paint);
+  }
+
+  function pointAt(event) {
+    const rect = stage.getBoundingClientRect();
+    return [(event.clientX-rect.left)*width/rect.width-.5, (event.clientY-rect.top)*height/rect.height-.5];
+  }
+  stage.onpointerdown = event => {
+    const [x,y] = pointAt(event);
+    const rect = stage.getBoundingClientRect();
+    const board = layout.keyboard;
+    if (board) {
+      const dx = x-board.center[0], dy = y-board.center[1];
+      const t = angle(board);
+      const localX = dx*Math.cos(t)+dy*Math.sin(t), localY = dy*Math.cos(t)-dx*Math.sin(t);
+      const [hw,hh] = boardHalf(board);
+      const threshold = 12*width/rect.width;
+      if (boardSelected && Math.hypot(localX,localY+hh+4) <= threshold) drag = {kind:'rotate'};
+      else if (boardSelected && Math.hypot(localX-hw,localY-hh) <= threshold) drag = {kind:'resize'};
+      else if (Math.abs(localX) <= hw && Math.abs(localY) <= hh) drag = {kind:'board',dx,dy};
+      if (drag) { boardSelected = true; stage.setPointerCapture(event.pointerId); syncKeyboard(); return; }
+    }
+    let closest = 13;
+    layout.zones.forEach(({path}, index) => path.forEach(([px,py], i) => {
+      const distance = Math.hypot((px-x)*rect.width/width,(py-y)*rect.height/height);
+      if (distance < closest) { closest = distance; selected = index; vertex = i; }
+    }));
+    if (closest < 13) { drag = {kind:'vertex'}; boardSelected = false; stage.setPointerCapture(event.pointerId); sync(); }
+  };
+  stage.onpointermove = event => {
+    if (!drag) return;
+    const [x,y] = pointAt(event);
+    if (drag.kind === 'vertex') {
+      layout.zones[selected].path[vertex] = [x,y].map((value,axis) => clamp(value,0,layout.size[axis]-1));
+      sampled[selected] = sample(layout.zones[selected]); syncCoordinates(); return;
+    }
+    const board = layout.keyboard;
+    if (drag.kind === 'board') board.center = [clamp(x-drag.dx,0,width-1),clamp(y-drag.dy,0,height-1)];
+    if (drag.kind === 'resize') board.width = clamp(Math.hypot(x-board.center[0],y-board.center[1])/Math.hypot(.5,.19),8,Math.max(width,height));
+    if (drag.kind === 'rotate') board.rotation = Math.round((Math.atan2(y-board.center[1],x-board.center[0])*180/Math.PI+270)%360-180);
+    syncKeyboard();
+  };
+  stage.onlostpointercapture = () => drag = null;
+  ['board-x','board-y','board-width','board-angle'].forEach((id,index) => byId(id).onchange = event => {
+      if (!layout.keyboard) return;
+      const field = event.target;
+      const value = clamp(Number(field.value), Number(field.min), Number(field.max));
+      if (index < 2) layout.keyboard.center[index] = value;
+      else if (index === 2) layout.keyboard.width = value;
+      else layout.keyboard.rotation = value;
+      boardSelected = true; syncKeyboard();
+  });
+  byId('board-flip').onchange = event => { if(layout.keyboard) layout.keyboard.flip = event.target.checked; boardSelected = true; };
+  byId('add-keyboard').onclick = () => {
+    layout.keyboard = {center:[Math.floor(width/2),Math.floor(height*.72)],width:Math.max(8,Math.floor(width*.55)),rotation:0,flip:false};
+    configure(layout);
+  };
+  byId('remove-keyboard').onclick = () => { if(!keyboardOnly) { delete layout.keyboard; configure(layout); } };
+  byId('open-layout').onclick = () => byId('layout-file').click();
+  byId('layout-file').onchange = async event => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      if (file.size > 256*1024) throw new Error();
+      const next = JSON.parse(await file.text());
+      if (!checkLayout(next)) throw new Error();
+      configure(next);
+      byId('status').textContent = `Đã mở ${file.name}.`;
+    } catch {
+      byId('status').textContent = 'Không mở được layout. Kiểm tra định dạng, tọa độ và cổng LED trong tệp JSON.';
+    }
+  };
+  byId('vertex').onchange = event => { vertex = Number(event.target.value); syncCoordinates(); };
+  ['x','y'].forEach((id, axis) => byId(id).onchange = event => {
+    layout.zones[selected].path[vertex][axis] = clamp(Number(event.target.value),0,layout.size[axis]-1); sync();
+  });
+  byId('count').onchange = event => {
+    layout.zones[selected].leds = clamp(Number(event.target.value),1,Number(event.target.max)); sync();
+  };
+  byId('brightness').oninput = event => { layout.brightness = Number(event.target.value); byId('percent').value = `${layout.brightness}%`; };
+  byId('animation').onclick = () => { playing = !playing; sync(); };
+  byId('add').onclick = () => {
+    const port = byId('available').value;
+    if (!port) return;
+    if (!msi && layout.zones.reduce((sum,zone) => sum + zone.leds,0) >= 204) {
+      byId('status').textContent = 'Giảm tổng số LED trước khi thêm cổng mới.'; return;
+    }
+    layout.zones.push({port, leds:1, path:[[Math.floor(width/2),Math.floor(height/2)]]});
+    selected = layout.zones.length - 1; vertex = 0; sync();
+  };
+  byId('remove').onclick = () => {
+    if (layout.zones.length > 1) { layout.zones.splice(selected,1); selected = 0; vertex = 0; sync(); }
+  };
+  byId('add-vertex').onclick = () => {
+    const path = layout.zones[selected].path;
+    const [x,y] = path[vertex];
+    path.splice(vertex+1,0,[x < width-1 ? x+1 : x-1,y]); vertex++; sync();
+  };
+  byId('remove-vertex').onclick = () => {
+    const path = layout.zones[selected].path;
+    if (path.length > 1) { path.splice(vertex,1); vertex = Math.min(vertex,path.length-1); sync(); }
+  };
+  byId('save').onclick = () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(layout,null,2)+'\n'],{type:'application/json'}));
+    const link = document.createElement('a'); link.href = url; link.download = 'signalrust-layout.json';
+    link.click(); setTimeout(() => URL.revokeObjectURL(url),1000);
+    byId('status').textContent = 'Đã xuất layout để dùng với lệnh signalrust canvas.';
+  };
+  configure(initial.layout); requestAnimationFrame(paint);
+</script>
+</html>

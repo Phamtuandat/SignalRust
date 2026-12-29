@@ -1,0 +1,13 @@
+[signalrgb]
+source = "resources"
+
+[playback]
+layout = "layouts/cmk75.json"
+effect = "Audio Spectrum.html"
+fps = 30
+
+[playback.parameters]
+accent = "#37dcee"
+
+[audio]
+source = "loopback"

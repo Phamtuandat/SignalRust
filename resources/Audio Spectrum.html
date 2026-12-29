@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <title>Audio Spectrum</title>
+    <meta description="Display the energy of Windows audio output as a 2D spectrum." />
+    <meta property="accent" type="color" default="#37dcee" />
+</head>
+<body>
+    <canvas id="spectrum" width="320" height="200"></canvas>
+    <script>
+    const canvas = document.getElementById('spectrum');
+    const context = canvas.getContext('2d');
+    const bars = 40;
+    const barWidth = canvas.width / bars;
+    function update() {
+        context.fillStyle = '#040811';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.fillStyle = accent;
+        context.globalAlpha = 0.45 * Math.min(1, Math.max(0, (engine.audio.level + 65) / 55));
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.globalAlpha = 1;
+        for (let bar = 0; bar < bars; bar++) {
+            let peak = 0;
+            for (let band = 5 * bar; band < 5 * (bar + 1); band++) {
+                peak = Math.max(peak, engine.audio.freq[band]);
+            }
+            const height = Math.round(Math.sqrt(peak) * canvas.height);
+            context.fillRect(bar * barWidth, canvas.height - height, barWidth - 1, height);
+        }
+        window.requestAnimationFrame(update);
+    }
+    window.requestAnimationFrame(update);
+    </script>
+</body>
+</html>

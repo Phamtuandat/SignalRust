@@ -1,0 +1,11 @@
+{
+  "device": "msi",
+  "size": [160, 90],
+  "brightness": 35,
+  "zones": [
+    {"port": "jargb1", "leds": 24, "path": [[29, 16], [29, 43], [60, 43]]},
+    {"port": "jargb2", "leds": 24, "path": [[130, 16], [130, 43], [99, 43]]},
+    {"port": "jrgb1", "leds": 1, "path": [[80, 23]]}
+  ],
+  "keyboard": {"center": [81, 65], "width": 88, "rotation": 0, "flip": false}
+}

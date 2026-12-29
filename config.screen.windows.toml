@@ -1,0 +1,12 @@
+[signalrgb]
+source = "installed"
+
+[playback]
+layout = "layouts/cmk75.json"
+effect = "Dynamic/Screen Ambience.html"
+fps = 30
+
+[screen]
+source = "desktop"
+monitor = 0
+fps = 20

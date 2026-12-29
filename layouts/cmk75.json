@@ -1,0 +1,6 @@
+{
+  "device": "keyboard",
+  "size": [160, 90],
+  "brightness": 35,
+  "keyboard": {"center": [80, 45], "width": 100, "rotation": 0, "flip": false}
+}

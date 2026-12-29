@@ -1,0 +1,10 @@
+{
+  "device": "msi",
+  "size": [160, 90],
+  "brightness": 35,
+  "zones": [
+    {"port": "jargb1", "leds": 24, "path": [[24, 18], [25, 72], [73, 72]]},
+    {"port": "jargb2", "leds": 24, "path": [[136, 18], [136, 62], [94, 62]]},
+    {"port": "jrgb1", "leds": 1, "path": [[80, 39]]}
+  ]
+}

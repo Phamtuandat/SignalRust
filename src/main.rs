@@ -1,0 +1,417 @@
+mod audio;
+mod canvas;
+mod devices;
+mod hid_reports;
+mod keyboard;
+mod light_resources;
+mod lighting;
+mod lightscript;
+mod msi;
+mod node_pro;
+mod resource_commands;
+mod resource_config;
+mod screen;
+mod screen_canvas;
+mod signalrgb;
+
+use canvas::{Canvas, MappedCanvas};
+use devices::Family;
+use lighting::{Color, Effect, HUE_CYCLE};
+use node_pro::{Controller, Layout, MAX_LEDS};
+use std::convert::Infallible;
+use std::error::Error;
+use std::hint::black_box;
+use std::io;
+use std::path::Path;
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const HELP: &str = "SignalRust — MSI Mystic Light and Corsair Lighting Node Pro
+
+  signalrust list [--all]
+  signalrust keyboards
+  signalrust keyboard-layout <layout.json> [--device INDEX]
+  signalrust probe [--device INDEX]
+  signalrust signalrgb-catalog [output.json]
+  signalrust resources [--config FILE]
+  signalrust monitors
+  signalrust play [--config FILE] [--frames N] [--dry-run]
+  signalrust resource-preview <output.png> [--config FILE] [--frame N]
+  signalrust canvas <layout.json> <RRGGBB|rainbow>
+                    [--device INDEX] [--fps 1..60] [--frames N] [--dry-run]
+                    [--keyboard INDEX (combined layout)]
+                    [--zones (MSI) | --arduino (Corsair)]
+  signalrust preview <layout.json> <RRGGBB|rainbow> <output.html>
+  signalrust run <RRGGBB|rainbow> <channel-1 LEDs> <channel-2 LEDs>
+                 [--device INDEX] [--fps 1..60] [--arduino]
+  signalrust bench [frames]";
+
+static STOP: AtomicBool = AtomicBool::new(false);
+
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.into())
+}
+
+fn number<T: std::str::FromStr>(value: Option<String>, name: &str) -> io::Result<T> {
+    value
+        .and_then(|text| text.parse().ok())
+        .ok_or_else(|| invalid(format!("provide a valid {name}")))
+}
+
+fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    let effect = Effect::parse(
+        &args
+            .next()
+            .ok_or_else(|| invalid("specify a color or effect"))?,
+    )?;
+    let layout = Layout::new(
+        number(args.next(), "channel 1 LED count")?,
+        number(args.next(), "channel 2 LED count")?,
+    )?;
+    let mut selected: Option<usize> = None;
+    let mut fps: u32 = 30;
+    let mut arduino = false;
+    while let Some(option) = args.next() {
+        match option.as_str() {
+            "--device" => selected = Some(number(args.next(), "HID endpoint index")?),
+            "--fps" => fps = number(args.next(), "frame rate")?,
+            "--arduino" => arduino = true,
+            _ => return Err(invalid(format!("unknown option {option}")).into()),
+        }
+    }
+    if !(1..=60).contains(&fps) {
+        return Err(invalid("frame rate must be between 1 and 60").into());
+    }
+
+    let mut controller = Controller::new(Family::Corsair.open(selected)?, arduino);
+    ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed))?;
+
+    let mut pixels = [[0; 3]; MAX_LEDS];
+    let pixels = &mut pixels[..layout.len()];
+    let result = play(fps, None, |frame, _| {
+        effect.draw_linear(pixels, (frame % 256) as usize * 3);
+        controller.render(layout, pixels)
+    });
+    Ok(with_restore(result, controller.restore(layout))?)
+}
+
+fn play(
+    fps: u32,
+    limit: Option<u64>,
+    mut send: impl FnMut(u64, Duration) -> io::Result<()>,
+) -> io::Result<()> {
+    let start = Instant::now();
+    let interval = Duration::from_secs(1) / fps;
+    for frame in 0..limit.unwrap_or(u64::MAX) {
+        if STOP.load(Ordering::Relaxed) {
+            break;
+        }
+        let started = Instant::now();
+        send(frame, started.duration_since(start))?;
+        let remaining = interval.saturating_sub(started.elapsed());
+        if !remaining.is_zero() {
+            thread::sleep(remaining);
+        }
+    }
+    Ok(())
+}
+
+fn with_restore(result: io::Result<()>, restore: io::Result<()>) -> io::Result<()> {
+    if result.is_err()
+        && let Err(error) = &restore
+    {
+        eprintln!("could not restore hardware lighting mode: {error}");
+    }
+    result.and(restore)
+}
+
+pub struct CanvasOptions {
+    pub selected: Option<usize>,
+    pub keyboard: Option<usize>,
+    pub fps: u32,
+    pub frames: Option<u64>,
+    pub dry_run: bool,
+    pub live_inputs: bool,
+    pub zones: bool,
+    pub arduino: bool,
+}
+
+fn canvas(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
+    let path = args
+        .next()
+        .ok_or_else(|| invalid("specify a layout JSON file"))?;
+    let name = args
+        .next()
+        .ok_or_else(|| invalid("specify a color or effect"))?;
+    let effect = Effect::parse(&name)?;
+    let layout = Canvas::read(Path::new(&path))?.map()?;
+    let mut selected = None;
+    let mut keyboard_index = None;
+    let mut fps = 30u32;
+    let mut frames: Option<u64> = None;
+    let mut dry_run = false;
+    let mut zones = false;
+    let mut arduino = false;
+    while let Some(option) = args.next() {
+        match option.as_str() {
+            "--device" => selected = Some(number(args.next(), "HID endpoint index")?),
+            "--keyboard" if layout.keyboard && layout.device != Family::Keyboard => {
+                keyboard_index = Some(number(args.next(), "keyboard endpoint index")?);
+            }
+            "--fps" => fps = number(args.next(), "frame rate")?,
+            "--frames" => frames = Some(number(args.next(), "frame count")?),
+            "--dry-run" => dry_run = true,
+            "--zones" if layout.device == Family::Msi => zones = true,
+            "--arduino" if layout.device == Family::Corsair => arduino = true,
+            _ => {
+                return Err(invalid(format!(
+                    "unsupported option {option} for the selected canvas"
+                ))
+                .into());
+            }
+        }
+    }
+    let options = CanvasOptions {
+        selected,
+        keyboard: keyboard_index,
+        fps,
+        frames,
+        dry_run,
+        live_inputs: false,
+        zones,
+        arduino,
+    };
+    drive_canvas(&layout, options, |elapsed, pixels| {
+        let phase = (elapsed.as_millis() * 90 / 1000 % HUE_CYCLE as u128) as usize;
+        layout.draw(effect, phase, pixels);
+        Ok(())
+    })
+}
+
+pub fn frame_time(frame: u64, fps: u32) -> Duration {
+    let fps = u64::from(fps);
+    Duration::new(frame / fps, ((frame % fps) * 1_000_000_000 / fps) as u32)
+}
+
+pub fn drive_canvas(
+    layout: &MappedCanvas,
+    options: CanvasOptions,
+    mut draw: impl FnMut(Duration, &mut [Color]) -> io::Result<()>,
+) -> Result<(), Box<dyn Error>> {
+    let CanvasOptions {
+        selected,
+        keyboard: keyboard_index,
+        fps,
+        frames,
+        dry_run,
+        live_inputs,
+        zones,
+        arduino,
+    } = options;
+    if !(1..=60).contains(&fps) || frames == Some(0) {
+        return Err(invalid("frame rate must be 1–60 and frame count must be positive").into());
+    }
+    if keyboard_index.is_some() && (!layout.keyboard || layout.device == Family::Keyboard)
+        || zones && layout.device != Family::Msi
+        || arduino && layout.device != Family::Corsair
+    {
+        return Err(invalid("device options do not match the canvas layout").into());
+    }
+    let [first, second, rgb] = layout.counts;
+    let strip_count = first + second + rgb;
+    let mut pixels = [[0; 3]; msi::MAX_LEDS_PER_HEADER * 2 + 2];
+    let pixels = &mut pixels[..strip_count + usize::from(layout.keyboard)];
+    if dry_run {
+        let frames = frames.unwrap_or(240);
+        let start = Instant::now();
+        let mut rendered = 0;
+        let mut render = |elapsed| {
+            draw(elapsed, pixels)?;
+            black_box(&*pixels);
+            rendered += 1;
+            Ok::<(), io::Error>(())
+        };
+        if live_inputs {
+            ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed))?;
+            play(fps, Some(frames), |_, elapsed| render(elapsed))?;
+        } else {
+            for frame in 0..frames {
+                render(frame_time(frame, fps))?;
+            }
+        }
+        println!(
+            "{} canvas LEDs on {:?} · {rendered} frames in {:.3} s (no USB I/O)",
+            pixels.len(),
+            layout.device,
+            start.elapsed().as_secs_f64()
+        );
+        return Ok(());
+    }
+
+    let mut keyboard = if layout.keyboard {
+        let index = if layout.device == Family::Keyboard {
+            selected
+        } else {
+            keyboard_index
+        };
+        Some(keyboard::Controller::new(Family::Keyboard.open(index)?)?)
+    } else {
+        None
+    };
+    ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed))?;
+    let mut run = |send: &mut dyn FnMut(&[lighting::Color]) -> io::Result<()>| {
+        if let Some(controller) = keyboard.as_mut() {
+            controller.start()?;
+        }
+        play(fps, frames, |_, elapsed| {
+            draw(elapsed, pixels)?;
+            send(&pixels[..strip_count])?;
+            if let Some(controller) = keyboard.as_mut() {
+                controller.render(pixels[strip_count])?;
+            }
+            Ok(())
+        })
+    };
+
+    let result = match layout.device {
+        Family::Msi => {
+            let device = Family::Msi.open(selected)?;
+            let mut controller = msi::Controller::new(device, [first, second], rgb != 0, zones)?;
+            println!(
+                "MSI canvas · {}",
+                if controller.per_led() {
+                    "per-LED ARGB"
+                } else {
+                    "one color per header"
+                }
+            );
+            let result = controller.start().and_then(|_| {
+                run(&mut |pixels| {
+                    controller.render(
+                        [&pixels[..first], &pixels[first..first + second]],
+                        pixels.get(first + second).copied(),
+                    )
+                })
+            });
+            with_restore(result, controller.restore())
+        }
+        Family::Corsair => {
+            let channels = Layout::new(first, second)?;
+            let device = Family::Corsair.open(selected)?;
+            let mut controller = Controller::new(device, arduino);
+            let result = run(&mut |pixels| controller.render(channels, pixels));
+            with_restore(result, controller.restore(channels))
+        }
+        Family::Keyboard => run(&mut |_| Ok(())),
+    };
+    let restore = keyboard
+        .as_ref()
+        .map_or(Ok(()), keyboard::Controller::restore);
+    with_restore(result, restore)?;
+    Ok(())
+}
+
+fn bench(frames: u64) -> io::Result<()> {
+    if frames == 0 {
+        return Err(invalid("benchmark needs at least one frame"));
+    }
+    let layout = Layout::new(120, 84)?;
+    let mut pixels = [[0; 3]; MAX_LEDS];
+    let mut reports = 0u128;
+    let started = Instant::now();
+    for frame in 0..frames {
+        Effect::Rainbow.draw_linear(&mut pixels, (frame % 256) as usize * 3);
+        node_pro::write_frame(layout, &pixels, false, Duration::ZERO, |report| {
+            black_box(report);
+            reports += 1;
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+    }
+    println!(
+        "{frames} frames, {reports} HID reports, {} LEDs, {:.3} s (no USB I/O)",
+        layout.len(),
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+fn execute() -> Result<(), Box<dyn Error>> {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("list") => match (args.next().as_deref(), args.len()) {
+            (None, 0) => devices::list(false),
+            (Some("--all"), 0) => devices::list(true),
+            _ => Err(invalid("use list [--all]").into()),
+        },
+        Some("probe") => match (args.next().as_deref(), args.len()) {
+            (None, 0) => devices::probe(None),
+            (Some("--device"), 1) => {
+                devices::probe(Some(number(args.next(), "HID endpoint index")?))
+            }
+            _ => Err(invalid("use probe [--device INDEX]").into()),
+        },
+        Some("keyboards") if args.len() == 0 => keyboard::scan(),
+        Some("signalrgb-catalog") if args.len() <= 1 => {
+            let output = args.next();
+            Ok(signalrgb::export(output.as_deref().map(Path::new))?)
+        }
+        Some("resources") => resource_commands::list(args),
+        Some("monitors") if args.len() == 0 => Ok(screen::list_monitors()?),
+        Some("play") => resource_commands::play(args),
+        Some("resource-preview") => resource_commands::preview(args),
+        Some("keyboard-layout") if matches!(args.len(), 1 | 3) => {
+            let output = args.next().unwrap();
+            let index = match args.next().as_deref() {
+                None => None,
+                Some("--device") => Some(number(args.next(), "keyboard endpoint index")?),
+                _ => {
+                    return Err(
+                        invalid("use keyboard-layout <layout.json> [--device INDEX]").into(),
+                    );
+                }
+            };
+            if !keyboard::inspect(Family::Keyboard.open(index)?)?.supported() {
+                return Err(invalid("no verified CMK75 RGB controller at that endpoint").into());
+            }
+            Canvas::write_keyboard_layout(Path::new(&output))?;
+            println!("CMK75 layout saved to {output}");
+            Ok(())
+        }
+        Some("canvas") => canvas(args),
+        Some("preview") if args.len() == 3 => {
+            let layout = Canvas::read(Path::new(&args.next().unwrap()))?;
+            let effect = args.next().unwrap();
+            let output = args.next().unwrap();
+            layout.write_preview(&effect, Path::new(&output))?;
+            println!("Canvas preview saved to {output}");
+            Ok(())
+        }
+        Some("run") => run(args),
+        Some("bench") if args.len() <= 1 => {
+            let frames = if args.len() == 0 {
+                100_000
+            } else {
+                number(args.next(), "frame count")?
+            };
+            Ok(bench(frames)?)
+        }
+        None | Some("--help" | "-h") => {
+            println!("{HELP}");
+            Ok(())
+        }
+        _ => Err(invalid("unknown command or extra arguments; use --help").into()),
+    }
+}
+
+fn main() -> ExitCode {
+    match execute() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("signalrust: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}

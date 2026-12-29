@@ -72,11 +72,13 @@ pub fn play(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
     let mut path = "config.toml".to_owned();
     let mut frames = None;
     let mut dry_run = false;
+    let mut stop_on_stdin_close = false;
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--config" => path = config_path(args.next())?,
             "--frames" => frames = Some(number(args.next(), "frame count")?),
             "--dry-run" => dry_run = true,
+            "--stop-on-stdin-close" => stop_on_stdin_close = true,
             _ => return Err(invalid("use play [--config FILE] [--frames N] [--dry-run]").into()),
         }
     }
@@ -97,6 +99,7 @@ pub fn play(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         frames,
         dry_run,
         live_inputs: uses_live_inputs(&config, &script),
+        stop_on_stdin_close,
         zones: playback.zones,
         arduino: playback.arduino,
     };

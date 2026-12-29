@@ -1,10 +1,18 @@
 # SignalRust
 
-SignalRust điều khiển ánh sáng qua USB HID và dùng canvas 2D để lấy màu theo vị trí từng LED. Bản hiện tại hỗ trợ MSI Mystic Light MS-7D99, Corsair Lighting Node Pro và bàn phím FL-Esports CMK75 qua USB có dây. [Cách SignalRGB dùng layout](https://docs.signalrgb.com/guides/device-configuration/about-layouts/)
+SignalRust controls lighting over USB HID. It samples colors from a 2D canvas at each LED's position. Supported devices include MSI Mystic Light MS-7D99 motherboards, the Corsair Lighting Node Pro, and the FL-Esports CMK75 keyboard over wired USB. [How SignalRGB uses layouts](https://docs.signalrgb.com/guides/device-configuration/about-layouts/)
 
-## Phát tài nguyên SignalRGB từ `config.toml`
+## Windows tray settings
 
-Tệp [`config.toml`](config.toml) chọn nguồn hiệu ứng, layout, FPS và tham số. SignalRust đọc các tệp cục bộ trực tiếp và chạy hiệu ứng tương thích ngay cả khi SignalRGB đã tắt. Giải nén gói Windows x64 rồi mở PowerShell ở thư mục vừa giải nén. Gói dùng `source = "installed"` để tìm thư mục `Effects` của phiên bản cài đặt mới nhất trong `%LOCALAPPDATA%\VortxEngine`, sau đó tìm thêm `WhirlwindFX\Effects` trong thư mục Documents của Windows. Khi chạy từ mã nguồn trên Windows, dùng [`config.windows.toml`](config.windows.toml). Tệp `config.toml` trong mã nguồn là mẫu đọc gói SignalRGB 2.5.86 ở đường dẫn cục bộ. [Tải SignalRust cho Windows x64](https://github.com/Phamtuandat/SignalRust/releases/latest) · [Vị trí tệp SignalRGB](https://docs.signalrgb.com/guides/installation-setup/file-locations/)
+Extract the Windows x64 release to the folder you want to keep and open `signalrust-tray.exe`. The tray app uses `config.toml` beside the executable by default. Use **Browse** to select another playback configuration, then select **Start lighting**. [Download the Windows x64 release](https://github.com/Phamtuandat/SignalRust/releases/latest)
+
+- **Minimize to the system tray when closing** keeps lighting running when you close the settings window. This setting is enabled by default. Click the SignalRust tray icon to open the window again.
+- **Start with Windows in the system tray** opens SignalRust in the background and starts the selected lighting configuration when you sign in. This setting is off by default and applies to the current Windows user. [How Windows starts apps at sign-in](https://learn.microsoft.com/windows/win32/setupapi/run-and-runonce-registry-keys)
+- **Stop lighting** ends playback and restores the lighting configuration supported by each controller. Choose **Exit SignalRust** from the tray icon's context menu to stop playback and close the app.
+
+## Play SignalRGB resources from `config.toml`
+
+The TOML file selects the effect sources, layout, frame rate, and effect parameters. SignalRust reads local files directly and can run compatible effects while SignalRGB is closed. The Windows release ships with `source = "installed"`. This looks for `Effects` in the newest installation under `%LOCALAPPDATA%\VortxEngine`, followed by `WhirlwindFX\Effects` in the Windows Documents folder. Use `config.windows.toml` when running from a source checkout on Windows. The checkout's `config.toml` shows how to load a local SignalRGB 2.5.86 package. [SignalRGB file locations](https://docs.signalrgb.com/guides/installation-setup/file-locations/)
 
 ```toml
 [signalrgb]
@@ -20,6 +28,8 @@ speed = 50
 vertical = false
 ```
 
+Open PowerShell in the extracted release folder and run the commands below.
+
 ```powershell
 .\signalrust.exe resources --config config.toml
 .\signalrust.exe resource-preview rainbow.png --config config.toml --frame 30
@@ -27,19 +37,19 @@ vertical = false
 .\signalrust.exe play --config config.toml --frames 90
 ```
 
-Với thư viện đã sao lưu, đặt `source` thành đường dẫn thư mục `Effects` hoặc tệp `.nupkg`. Với nhiều thư viện, thay `source` bằng `sources`, ví dụ `sources = ["backup/WhirlwindFX/Effects", "installed", "resources"]`. Nguồn bị thiếu được báo và bỏ qua khi còn nguồn dùng được. Đường dẫn hiệu ứng được so khớp không phân biệt hoa thường và nguồn đứng trước được ưu tiên. Đường dẫn tương đối tính từ thư mục chứa TOML.
+Set `source` to an `Effects` directory or `.nupkg` file to use a backup. For multiple libraries, use `sources`, for example `sources = ["backup/WhirlwindFX/Effects", "installed", "resources"]`. SignalRust warns about missing sources and continues when it finds a usable one. Effect paths are matched case-insensitively, with earlier sources taking precedence. Relative paths are resolved from the directory containing the TOML file.
 
-`resources` liệt kê đường dẫn hiệu ứng và nguồn sẽ được đọc. Lệnh thử khung đầu của hiệu ứng cục bộ với tham số mặc định và báo lỗi runtime nếu gặp. Hiệu ứng cần màn hình hoặc âm thanh được đánh dấu chưa thử cho đến khi chạy `resource-preview` hay `play` với nguồn đầu vào tương ứng. `resource-preview` xuất một khung hình thành PNG. `play` lấy mẫu màu ở các vị trí LED trong layout rồi gửi qua bộ điều khiển hiện có. Bỏ `--frames` để phát liên tục đến khi nhấn `Ctrl+C`. Có thể đặt `device`, `keyboard`, `zones` và `arduino` trong `[playback]` khi layout yêu cầu các tùy chọn tương ứng.
+`resources` lists effect paths and their sources. It checks the first frame of local effects with default parameters and reports runtime errors. Effects that require screen or audio inputs are marked unchecked. Use `resource-preview` or `play` with the corresponding inputs to test them. `resource-preview` writes a frame to a PNG file. `play` samples colors at the LED positions in the layout and sends them to the selected controllers. Omit `--frames` to run until you press `Ctrl+C`. Set `device`, `keyboard`, `zones`, or `arduino` in `[playback]` when the layout requires those options.
 
-Runtime cục bộ chạy JavaScript nhúng của Lightscript HTML, lấy mặc định từ các thẻ `<meta>` và nhận giá trị ghi đè từ TOML. Canvas 2D hỗ trợ vẽ hình chữ nhật, màu CSS, alpha, biến đổi tọa độ và đổ ảnh RGBA của màn hình. Các script yêu cầu script ngoài hoặc API riêng chưa triển khai sẽ báo lỗi tương thích. [Cấu trúc Lightscript](https://docs.signalrgb.com/developer/lightscripts/it-s-a-webpage/) · [Tham số hiệu ứng](https://docs.signalrgb.com/developer/lightscripts/meta-tags-/)
+The local runtime executes JavaScript embedded in Lightscript HTML. It reads defaults from HTML `<meta>` tags and applies overrides from TOML. The 2D canvas supports rectangles, CSS colors, alpha, transforms, and RGBA screen data. The runtime reports a compatibility error for external scripts or SignalRGB APIs it does not support. [Lightscript structure](https://docs.signalrgb.com/developer/lightscripts/it-s-a-webpage/) · [Effect parameters](https://docs.signalrgb.com/developer/lightscripts/meta-tags-/)
 
-Đã xác nhận cả năm hiệu ứng gốc trong gói `.nupkg` dựng được ảnh có màu, gồm `Rainbow`, `Neon Shift`, `Side To Side`, `Solid Color` và `Screen Ambience` khi có ảnh đầu vào. `Rainbow` cũng đã gửi được khung màu qua USB tới CMK75 trên Mac. Phép đo 1.000 khung hình Rainbow cho layout bàn phím trong chế độ mô phỏng cho RSS cực đại khoảng 10,4 MiB trên macOS ARM64.
+All five bundled effects produced colored previews in testing. These were `Rainbow`, `Neon Shift`, `Side To Side`, `Solid Color`, and `Screen Ambience` with an input image. `Rainbow` also sent frames to the CMK75 over USB on macOS. Rendering 1,000 Rainbow frames in a dry run with the keyboard layout used about 10.4 MiB of peak RSS on macOS ARM64.
 
-### Đồng bộ màn hình và âm thanh
+### Screen and audio synchronization
 
-`config.screen.windows.toml` phát **Screen Ambience** từ bộ cài SignalRGB. Lệnh `monitors` liệt kê các màn hình để chọn `monitor` trong `[screen]`. Windows lấy ảnh ở 160×100 và cấp `engine.zone.imagedata` cho HD, hoặc chia lưới 28×20 và cấp HSL cho các chế độ còn lại. `screen.fps` đặt tốc độ lấy ảnh tối đa, mặc định là 20. Hiệu ứng dùng bộ lọc màu và phép làm mờ gần đúng của SignalRust. [Tài liệu Screen Capture](https://docs.signalrgb.com/guides/advanced-features/about-screen-capture/)
+`config.screen.windows.toml` runs **Screen Ambience** from the SignalRGB installation. Use `monitors` to find the index for `monitor` in `[screen]`. Windows captures at 160×100 and supplies `engine.zone.imagedata` for HD mode. The other modes use HSL values sampled on a 28×20 grid. `screen.fps` caps the capture rate and defaults to 20. SignalRust implements approximations of the effect's color filters and blur. [Screen capture documentation](https://docs.signalrgb.com/guides/advanced-features/about-screen-capture/)
 
-`config.audio.windows.toml` phát **Audio Spectrum** kèm theo gói, lấy âm thanh từ thiết bị phát mặc định qua WASAPI loopback. Lightscript nhận mức tín hiệu dBFS, độ rộng stereo, độ bằng phẳng phổ và 200 dải tần qua `engine.audio`. Mức tín hiệu đổi cả màu nền để thiết bị một vùng như CMK75 vẫn phản ứng với âm thanh. Đây là phép đo của SignalRust với thang phổ logarit. [Smart Tags của SignalRGB](https://docs.signalrgb.com/developer/lightscripts/meter-tags/)
+`config.audio.windows.toml` runs the bundled **Audio Spectrum** effect. It uses WASAPI loopback to analyze the default playback device. Lightscripts receive the signal level in dBFS, stereo width, spectral flatness, and 200 logarithmic frequency bands through `engine.audio`. The level also changes the background color so single-zone devices such as the CMK75 respond to audio. [SignalRGB Smart Tags](https://docs.signalrgb.com/developer/lightscripts/meter-tags/)
 
 ```powershell
 .\signalrust.exe monitors
@@ -47,36 +57,36 @@ Runtime cục bộ chạy JavaScript nhúng của Lightscript HTML, lấy mặc 
 .\signalrust.exe play --config config.audio.windows.toml --frames 120
 ```
 
-Dùng `--dry-run` để dựng hiệu ứng qua đầu vào trực tiếp mà không cần gửi màu qua USB. Trên macOS hoặc khi muốn lặp lại một phép thử, dùng `config.screen.toml` với `[screen] source = "image"` và đường dẫn ảnh PNG. Với âm thanh, đổi `[audio]` thành `source = "wav"` và `path = "local-test.wav"` trong một bản sao của cấu hình audio. WAV chỉ được phân tích. Các tệp PNG và WAV tính đường dẫn từ vị trí tệp TOML.
+Use `--dry-run` to render from live inputs without sending colors over USB. For repeatable screen tests on macOS or Windows, use `config.screen.toml` with `source = "image"` and the path to a PNG in `[screen]`. For audio analysis from a WAV file, copy the audio configuration and set `source = "wav"` and `path = "local-test.wav"` in `[audio]`. SignalRust analyzes the WAV file without playing it. PNG and WAV paths are relative to the TOML file.
 
-Screen Ambience và Audio Spectrum đã được kiểm tra từ nguồn PNG/WAV sang ảnh preview trên macOS. Trong phép đo dựng 1.000 khung hình từ PNG với layout CMK75, RSS cực đại là 11,0 MiB cho Standard và 11,2 MiB cho HD trên macOS ARM64. Audio Spectrum đo 9,6 MiB khi dựng 100 khung hình từ WAV. Trên Windows 11 x64, GDI ghi nhận đúng ba vùng màu thử trên màn hình 2560×1440 và WASAPI loopback ghi nhận đúng tín hiệu thử 1 kHz. Phạm vi còn lại để thay thế SignalRGB gồm đọc thêm định dạng tài nguyên và preset cục bộ, mở rộng thiết bị, game meter/OCR, điều khiển quạt và LCD.
+Screen Ambience and Audio Spectrum produced PNG previews from PNG and WAV fixtures on macOS. With the CMK75 layout, rendering 1,000 frames from a PNG used 11.0 MiB of peak RSS in Standard mode and 11.2 MiB in HD on macOS ARM64. Audio Spectrum used 9.6 MiB for 100 frames from a WAV fixture. On Windows 11 x64, GDI captured three known color patches on a 2560×1440 monitor, and WASAPI loopback detected a 1 kHz test tone. Work toward broader SignalRGB compatibility includes additional local resource and preset formats, more devices, game meters and OCR, fan control, and LCD support.
 
-## Tệp sao lưu SignalRGB
+## SignalRGB backups
 
-Thư mục sao lưu `Documents\WhirlwindFX` có thể chứa bố trí thiết bị và hiệu ứng tùy chỉnh. SignalRust hiện dùng trực tiếp HTML trong thư mục `Effects`; vị trí LED và tham số phát được đặt bằng layout JSON và TOML của SignalRust. [Hướng dẫn sao lưu SignalRGB](https://docs.signalrgb.com/guides/installation-setup/backup-and-restore/)
+A backup of `Documents\WhirlwindFX` can include device arrangements and custom effects. SignalRust loads HTML directly from the `Effects` directory and uses its own layout JSON and playback TOML for LED positions and playback parameters. [SignalRGB backup and restore](https://docs.signalrgb.com/guides/installation-setup/backup-and-restore/)
 
-## Bàn phím và layout phối hợp
+## Keyboard and combined layouts
 
-Gói Windows x64 gồm `signalrust.exe`, trình chỉnh layout HTML và mẫu JSON cho bàn phím riêng hoặc bàn phím cùng bo MSI. Giải nén gói và mở `cmk75-layout.html` hoặc `desk-layout.html` trong trình duyệt. [Tải bản Windows x64](https://github.com/Phamtuandat/SignalRust/releases/latest)
+The Windows x64 release includes `signalrust.exe`, an HTML layout editor, and JSON templates for the keyboard alone or combined with the MSI motherboard. Extract the release and open `cmk75-layout.html` or `desk-layout.html` in a browser. [Download the Windows x64 release](https://github.com/Phamtuandat/SignalRust/releases/latest)
 
 ```powershell
 .\signalrust.exe keyboards
-.\signalrust.exe keyboard-layout cmk75-tu-may.json
-.\signalrust.exe canvas cmk75-tu-may.json 18C060 --frames 24
+.\signalrust.exe keyboard-layout my-cmk75.json
+.\signalrust.exe canvas my-cmk75.json 18C060 --frames 24
 .\signalrust.exe canvas signalrust-layout.json rainbow --frames 90
 ```
 
-`keyboards` hiển thị mã USB, mã model và trạng thái RGB đọc từ firmware. `keyboard-layout` chỉ tạo tệp mẫu khi nhận diện được CMK75 qua USB. Nếu có nhiều endpoint bàn phím, dùng `--device INDEX` với layout chỉ có bàn phím, hoặc `--keyboard INDEX` với layout kết hợp. `--device INDEX` của layout kết hợp dành cho MSI hoặc Corsair.
+`keyboards` shows the USB IDs, model number, and RGB settings read from the firmware. `keyboard-layout` generates a template after detecting a wired CMK75. If several keyboard endpoints are available, use `--device INDEX` for a keyboard-only layout or `--keyboard INDEX` for a combined layout. In a combined layout, `--device INDEX` selects the MSI or Corsair controller.
 
-Trong trình chỉnh, dùng **Mở layout** để nạp tệp JSON. Kéo bàn phím, dùng nút tròn để xoay và nút vuông để đổi kích thước. Có thể nhập tọa độ tâm, chiều rộng và góc xoay, lật ngang, hoặc thêm CMK75 vào layout MSI/Corsair. Sau khi chỉnh, lưu JSON và chạy bằng `signalrust canvas`. Ví dụ phối hợp MSI và bàn phím là `layouts/msi-cmk75.json`.
+Use the layout editor's open button to load a JSON file. Drag the keyboard to move it, use the round handle to rotate it, and use the square handle to resize it. You can also enter the center coordinates, width, and rotation, flip the keyboard horizontally, or add a CMK75 to an MSI or Corsair layout. Export the edited JSON and run `signalrust canvas`. See `layouts/msi-cmk75.json` for a combined example.
 
-CMK75 kết nối qua USB `3151:4015`, HID `FFFF:0002`, mã model `1086`. Mã model được đọc từ bàn phím để phân biệt với các mẫu ROYUAN dùng chung VID/PID. Hình bàn phím trong trình chỉnh thể hiện layout 81 phím và núm xoay. Kênh điều khiển từ plugin SignalRGB 2.5.86 cung cấp **một vùng RGB** lấy màu tại tâm bàn phím. Xoay và đổi kích thước thay đổi cách bố trí trên canvas, còn màu điều khiển vẫn là một mẫu tại tâm. [Thông số CMK75 của hãng](https://flesportsglobal.com/products/flesports-cmk75-tri-mode-mechanical-keyboard) · [Đối chiếu mã model](https://github.com/dniminenn/sharkfin/blob/master/docs/BOARDS.md)
+The CMK75 uses USB ID `3151:4015`, HID usage page and usage `FFFF:0002`, and model number `1086`. The model number distinguishes it from other ROYUAN devices with the same VID/PID. The editor draws its 81 keys and rotary knob. The controller path identified from SignalRGB 2.5.86 exposes **one RGB zone**. Rotation and resizing affect the visual layout, and the color is sampled at the keyboard's center. [CMK75 specifications](https://flesportsglobal.com/products/flesports-cmk75-tri-mode-mechanical-keyboard) · [Model number reference](https://github.com/dniminenn/sharkfin/blob/master/docs/BOARDS.md)
 
-Bản thử trên Mac nhận diện được đầu thu `3151:4011` và bàn phím có dây. Bàn phím chấp nhận phiên gửi màu 24 khung hình qua USB và trả lại cùng trạng thái cấu hình LED khi đọc trước và sau phiên. Đầu thu được liệt kê riêng. Điều khiển ánh sáng CMK75 dùng kết nối USB có dây.
+On macOS, SignalRust detected both the `3151:4011` receiver and the wired keyboard. The keyboard accepted 24 color frames over USB, and its RGB settings matched before and after the test. The receiver is listed separately. Lighting control uses the wired USB connection.
 
-## Nhận diện thiết bị và chạy canvas
+## Device detection and canvas playback
 
-Trên PowerShell, dùng `.\signalrust.exe list` và `.\signalrust.exe probe` để kiểm tra bo trước khi phát. Gói được biên dịch chéo bằng LLVM-MinGW cho Windows x64. [Tài liệu target Windows UCRT của Rust](https://dev-doc.rust-lang.org/stable/rustc/platform-support/windows-gnullvm.html)
+In PowerShell, run `.\signalrust.exe list` and `.\signalrust.exe probe` to check the board before playback. The Windows x64 release is cross-compiled with LLVM-MinGW. [Rust Windows UCRT target](https://dev-doc.rust-lang.org/stable/rustc/platform-support/windows-gnullvm.html)
 
 ```sh
 cargo build --locked --release
@@ -86,32 +96,32 @@ cargo run --locked --release -- preview layouts/msi-b760m.json rainbow msi-canva
 cargo run --locked --release -- canvas layouts/msi-b760m.json rainbow --dry-run
 ```
 
-`list` liệt kê endpoint nhận diện được theo VID/PID và interface. `list --all` hiện thêm các thiết bị HID khác để đối chiếu. `probe` chỉ đọc descriptor và báo cáo thiết lập của MSI. Nếu có nhiều endpoint, lấy số sau `msi:` từ `list` và truyền `--device INDEX`.
+`list` displays supported HID endpoints by VID/PID and interface. `list --all` includes other HID devices. `probe` reads the MSI descriptor and settings report. If you have multiple endpoints, use the number after `msi:` in the list with `--device INDEX`.
 
-Mở tệp HTML tạo bởi `preview` để xem hiệu ứng, kéo các điểm trên canvas, đổi số LED theo từng cổng và chỉnh độ sáng. Nút **Lưu layout JSON** xuất tệp cấu hình để chạy với lệnh `canvas`. Đặt số LED theo phần cứng thực tế trước khi chạy trên PC. Layout mẫu của MSI có hai dải 24 LED và độ sáng 35%.
+Open the HTML generated by `preview` to see the effect, drag canvas points, change the LED count per header, and adjust brightness. Export the layout as JSON for the `canvas` command. Set the LED counts to match your hardware before running on the PC. The MSI sample layout uses two 24-LED strips at 35% brightness.
 
 ```sh
-# Chạy thử 90 khung hình rồi khôi phục thiết lập trước đó
+# Run 90 frames and restore the previous lighting settings
 cargo run --locked --release -- canvas signalrust-layout.json rainbow --frames 90
 
-# Chạy liên tục cho đến khi nhấn Ctrl+C
+# Run until you press Ctrl+C
 cargo run --locked --release -- canvas signalrust-layout.json rainbow --fps 30
 
-# Dùng một màu mẫu cho mỗi cổng MSI khi firmware chỉ chạy theo vùng
+# Use a single sampled color per MSI header
 cargo run --locked --release -- canvas signalrust-layout.json rainbow --zones
 ```
 
-Các điểm của mỗi `path` có tọa độ `[x, y]`, với gốc ở góc trên trái. SignalRust đặt các LED theo khoảng cách đều dọc đường đó, theo đúng thứ tự dây. Đảo các điểm để đổi hướng dải. `jargb1` và `jargb2` nhận tối đa 120 LED mỗi cổng theo plugin được phân tích. `jrgb1` nhận một màu cho cả cổng. Khi thiếu báo cáo HID hoặc truy vấn ARGB Gen2 hết thời gian chờ, chương trình hiển thị thông báo và dùng một màu cho mỗi cổng MSI. Với Corsair, dùng `"device": "corsair"` và các cổng `channel1`, `channel2`.
+Each `path` contains `[x, y]` points with the origin at the top left. SignalRust spaces LEDs evenly along the path in wiring order. Reverse the points to change the strip direction. The reference plugin supports up to 120 LEDs per `jargb1` or `jargb2` header. `jrgb1` uses one color for the whole header. SignalRust reports a missing HID report or ARGB Gen2 query timeout and falls back to one color per MSI header. For Corsair, use `"device": "corsair"` with `channel1` and `channel2`.
 
-## Plugin đã chọn cho bo MSI
+## MSI motherboard protocol
 
-Máy Windows đã được kiểm kê với bo **MSI B760M GAMING PLUS WIFI DDR4 (MS-7D99)**. Bo có hai đầu `JARGB_V2` và một đầu `JRGB`. [Thông số MSI](https://www.msi.com/Motherboard/B760M-GAMING-PLUS-WIFI-DDR4/Specification) · [Hướng dẫn của MSI](https://download-2.msi.com/archive/mnu_exe/mb/B760MGAMINGPLUSWIFIDDR4_EN.pdf)
+The tested **MSI B760M GAMING PLUS WIFI DDR4 (MS-7D99)** has two `JARGB_V2` headers and one `JRGB` header. [MSI specifications](https://www.msi.com/Motherboard/B760M-GAMING-PLUS-WIFI-DDR4/Specification) · [MSI manual](https://download-2.msi.com/archive/mnu_exe/mb/B760MGAMINGPLUSWIFIDDR4_EN.pdf)
 
-Chọn **MSI Mystic Light 185-byte** với VID/PID dự kiến `1462:7D99`. Tham chiếu là tệp `MSI_185Byte_Controller.js` trong thư mục `Plugins/Msi/185 Byte Motherboard Controller/` của gói SignalRGB 2.5.86. Mục `0x7D99` ở dòng 2161–2172 khai báo hai đầu ARGB V2 và một đầu RGB, khớp thông số bo. Plugin lấy danh sách PID từ bảng này và bổ sung tên bo qua WMI.
+SignalRust uses the **185-byte MSI Mystic Light** protocol for VID/PID `1462:7D99`. The reference is `MSI_185Byte_Controller.js` in `Plugins/Msi/185 Byte Motherboard Controller/` in SignalRGB 2.5.86. The `0x7D99` entry at lines 2161–2172 lists two ARGB V2 headers and one RGB header. The plugin reads PIDs from this table and gets the motherboard name from WMI.
 
-SHA-256 của plugin là `78763b91d38ab9c1410599fb6ee2bf227dcbdeb5a50a560bcca3026c508f69db`. Bộ điều khiển Rust kiểm tra đúng VID/PID `1462:7D99` và kích thước báo cáo HID trước khi gửi màu. Nó đọc lại thiết lập `0x52`, dùng cờ lưu bằng `0`, và khôi phục thiết lập đã đọc khi thoát bình thường hoặc nhấn `Ctrl+C`. Chế độ ARGB từng LED dựa trên luồng `0x53` trong plugin. Trên bo MSI B760M GAMING PLUS WIFI DDR4 thử nghiệm, firmware trả `01 5A` cho truy vấn Gen2 `01 80`. Sau khi nhận đúng phản hồi này, SignalRust đã chạy Rainbow ở chế độ từng LED. Đọc lại HID xác nhận 24 LED trên mỗi cổng trong lúc chạy và cả 185 byte cấu hình khớp với trước khi thử sau khi kết thúc. [Tham chiếu báo cáo 0x52 cho MS-7D99](https://github.com/stephenlzc/msi-mystic-light-web/blob/main/REQUIREMENTS.md)
+The plugin's SHA-256 is `78763b91d38ab9c1410599fb6ee2bf227dcbdeb5a50a560bcca3026c508f69db`. The Rust controller checks VID/PID `1462:7D99` and the HID report sizes before sending colors. It reads settings with `0x52`, uses a save flag of `0`, and restores the original settings on a normal exit or `Ctrl+C`. Per-LED mode uses `0x53` reports. The tested firmware answers the `01 80` Gen2 query with `01 5A`. SignalRust ran Rainbow in per-LED mode on this board. HID readback confirmed 24 configured LEDs per header during playback and all 185 settings bytes matched after the test. [MS-7D99 report 0x52 reference](https://github.com/stephenlzc/msi-mystic-light-web/blob/main/REQUIREMENTS.md)
 
-## Chạy prototype Corsair
+## Corsair prototype
 
 ```sh
 cargo build --locked --release
@@ -120,21 +130,21 @@ cargo run --locked --release -- run 009bde 60 0
 cargo run --locked --release -- run rainbow 60 30 --fps 30
 ```
 
-Hai số sau hiệu ứng là số LED thực tế trên kênh 1 và kênh 2. Nhập `0` để bỏ qua một kênh. Prototype nhận từ 1 đến 204 LED tổng cộng. Đóng chương trình RGB đang điều khiển cùng thiết bị trước khi chạy. Nếu `list` hiện nhiều endpoint, chọn endpoint bằng `--device INDEX`. `Ctrl+C` đưa các kênh đang dùng về chế độ ánh sáng của firmware.
+The two numbers after the effect are the LED counts for channels 1 and 2. Enter `0` to skip a channel. The prototype supports 1 to 204 LEDs in total. Close any RGB software controlling the same device before running. Use `--device INDEX` if `list` shows multiple endpoints. Press `Ctrl+C` to return the active channels to firmware lighting.
 
-Với Arduino mô phỏng Lighting Node Pro, dùng `--arduino` để thêm lệnh bắt đầu gửi màu và chờ phản hồi sau mỗi gói. [Hướng dẫn Arduino của SignalRGB](https://docs.signalrgb.com/developer/diy-arduino/)
+For an Arduino emulating the Lighting Node Pro, use `--arduino` to enable the frame-start command and wait for a response after each packet. [SignalRGB Arduino guide](https://docs.signalrgb.com/developer/diy-arduino/)
 
-## Phân tích bộ cài
+## Installer analysis
 
-Bộ cài Windows được tải từ trang chính thức và lưu tại `artifacts/Install_SignalRgb.exe`. Kích thước là 324.057.800 byte, SHA-256 là `2937696a73a47877be99962b1d328ba1bd2a10a2a9aa61f78edcb4b39efc3027`. Mẫu được phân tích tĩnh theo quy trình của skill `reverse-engineering` công khai tại commit `c80130d`. [Trang tải SignalRGB](https://signalrgb.com/download/) · [Skill reverse-engineering](https://github.com/EncidXVII/claude-reverse-engineering-skill/blob/c80130dcb4ddbeb9f663352ff86ad72dd2d29c2a/skills/reverse-engineering/SKILL.md)
+The Windows installer was downloaded from the official site for local analysis and stored as `artifacts/Install_SignalRgb.exe`. It was 324,057,800 bytes with SHA-256 `2937696a73a47877be99962b1d328ba1bd2a10a2a9aa61f78edcb4b39efc3027`. The static analysis followed the public `reverse-engineering` skill at commit `c80130d`. [SignalRGB download](https://signalrgb.com/download/) · [Reverse-engineering skill](https://github.com/EncidXVII/claude-reverse-engineering-skill/blob/c80130dcb4ddbeb9f663352ff86ad72dd2d29c2a/skills/reverse-engineering/SKILL.md)
 
-- Bộ cài là PE32 chứa ZIP Squirrel ở khoảng `[0x27a30, 0x134bb303)`. Gói ứng dụng trích ra ở `artifacts/unpacked/VortxEngine-2.5.86-full.nupkg` và vượt qua kiểm tra CRC của ZIP. `VortxEngine.nuspec` ghi phiên bản `2.5.86`.
-- Gói chứa `SignalRgb.exe` x64, các thư viện Qt 6 và Qt WebEngine, cùng plugin thiết bị JavaScript. `Qt6WebEngineCore.dll` chiếm 206.933.192 byte **trên đĩa** sau giải nén. Số này mô tả kích thước thành phần, còn RAM của ứng dụng gốc cần đo khi chạy. [Tài liệu plugin SignalRGB](https://docs.signalrgb.com/developer/plugins/)
-- Căn cứ cho giao thức là `lib/net45/Signal-x64/Plugins/Corsair/Legacy_Lighting_Controllers/Corsair_Lighting_Node_Pro.js` trong gói `.nupkg`, với ZIP local header tại `0x488dee3`. Dòng 2–3 và 49–51 xác định VID/PID `1b1c:0c0b` và các interface `-1`, `0`, `2`. Dòng 127–149 và 172–238 mô tả báo cáo HID 65 byte, lệnh chế độ `0x38`, gói màu `0x32` cho từng thành phần R/G/B với tối đa 50 LED, lệnh commit `0x33`, và lệnh `0x34` cho chế độ Arduino.
+- The PE32 installer contains a Squirrel ZIP in the byte range `[0x27a30, 0x134bb303)`. The extracted package at `artifacts/unpacked/VortxEngine-2.5.86-full.nupkg` passed the ZIP CRC check. `VortxEngine.nuspec` identifies version `2.5.86`.
+- The package contains an x64 `SignalRgb.exe`, Qt 6 and Qt WebEngine libraries, and JavaScript device plugins. The extracted `Qt6WebEngineCore.dll` takes up 206,933,192 bytes on disk. The original application's memory usage requires a runtime measurement. [SignalRGB device plugins](https://docs.signalrgb.com/developer/plugins/)
+- The Corsair protocol reference is `lib/net45/Signal-x64/Plugins/Corsair/Legacy_Lighting_Controllers/Corsair_Lighting_Node_Pro.js` in the `.nupkg`, with a ZIP local header at offset `0x488dee3`. Lines 2–3 and 49–51 identify VID/PID `1b1c:0c0b` and interfaces `-1`, `0`, and `2`. Lines 127–149 and 172–238 describe the 65-byte HID reports, mode command `0x38`, color command `0x32` for each RGB channel in batches of up to 50 LEDs, commit command `0x33`, and Arduino command `0x34`.
 
-## Bộ nhớ và kiểm thử
+## Memory and testing
 
-Vòng dựng khung hình dùng lại bộ đệm màu và báo cáo HID, với tối đa 723 byte dữ liệu RGB dùng cho canvas MSI. Tọa độ và khoảng cách dọc đường LED được tính trước khi phát. Lệnh `bench` dựng 100.000 khung hình và 1.800.000 báo cáo cho cấu hình Corsair 204 LED. Dùng `--dry-run --frames 100000` để đo riêng ánh xạ canvas MSI mà không gửi dữ liệu qua USB.
+The frame loop reuses color buffers and HID reports. The MSI canvas uses up to 723 bytes of RGB data. LED positions and distances along each path are computed before playback. `bench` generates 100,000 frames and 1,800,000 reports for a 204-LED Corsair layout. Use `--dry-run --frames 100000` to measure MSI canvas mapping without USB writes.
 
 ```sh
 cargo test --locked
@@ -145,4 +155,4 @@ cargo build --locked --release
 /usr/bin/time -l target/release/signalrust canvas layouts/msi-b760m.json rainbow --dry-run --frames 100000
 ```
 
-Các bài kiểm thử bao phủ nhận dạng kích thước báo cáo HID, ánh xạ tọa độ theo chiều dài dải, thứ tự gói màu, giới hạn LED, chế độ Arduino và lỗi truyền. Canvas mẫu với 49 LED đạt RSS cực đại khoảng 6,7 MiB khi mô phỏng 100.000 khung hình trên macOS ARM64. Phép đo này chưa bao gồm HID. Để so sánh với SignalRGB, đo hai chương trình trên cùng máy Windows, thiết bị, số LED và hiệu ứng.
+Tests cover HID report sizes, LED positions along strips, packet order, LED limits, Arduino mode, and transport errors. A dry run of 100,000 frames for the sample layout with 49 LEDs used about 6.7 MiB of peak RSS on macOS ARM64. For a memory comparison with SignalRGB, run both applications on the same Windows machine with the same device, LED count, and effect.

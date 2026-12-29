@@ -134,6 +134,7 @@ pub struct CanvasOptions {
     pub frames: Option<u64>,
     pub dry_run: bool,
     pub live_inputs: bool,
+    pub stop_on_stdin_close: bool,
     pub zones: bool,
     pub arduino: bool,
 }
@@ -180,6 +181,7 @@ fn canvas(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> 
         frames,
         dry_run,
         live_inputs: false,
+        stop_on_stdin_close: false,
         zones,
         arduino,
     };
@@ -207,6 +209,7 @@ pub fn drive_canvas(
         frames,
         dry_run,
         live_inputs,
+        stop_on_stdin_close,
         zones,
         arduino,
     } = options;
@@ -250,6 +253,18 @@ pub fn drive_canvas(
         return Ok(());
     }
 
+    if stop_on_stdin_close {
+        // The tray closes the pipe to request normal controller restoration.
+        thread::Builder::new()
+            .name("playback-stop".into())
+            .spawn(|| {
+                let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+                STOP.store(true, Ordering::Relaxed);
+            })?;
+    } else {
+        ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed))?;
+    }
+
     let mut keyboard = if layout.keyboard {
         let index = if layout.device == Family::Keyboard {
             selected
@@ -260,7 +275,6 @@ pub fn drive_canvas(
     } else {
         None
     };
-    ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed))?;
     let mut run = |send: &mut dyn FnMut(&[lighting::Color]) -> io::Result<()>| {
         if let Some(controller) = keyboard.as_mut() {
             controller.start()?;

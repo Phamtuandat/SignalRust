@@ -6,9 +6,11 @@ use std::ffi::OsStr;
 use std::io;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
+use std::process::Command as BrowserCommand;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT,
     POINT, WPARAM,
@@ -64,6 +66,7 @@ struct App {
     directory: PathBuf,
     playback: Option<Playback>,
     studio: Option<(Studio, Receiver<Message>)>,
+    browser_check: Option<(Instant, usize)>,
     playback_message: String,
     restart: bool,
     closing: bool,
@@ -135,6 +138,7 @@ fn run() -> io::Result<()> {
         directory,
         playback: None,
         studio: None,
+        browser_check: None,
         playback_message: String::new(),
         restart: false,
         closing: false,
@@ -307,6 +311,19 @@ impl App {
     }
 
     fn tick(&mut self) {
+        if let Some((deadline, previous)) = self.browser_check
+            && let Some((studio, _)) = &self.studio
+        {
+            if studio.opened() != previous || self.closing {
+                self.browser_check = None;
+            } else if Instant::now() >= deadline {
+                self.browser_check = None;
+                if let Err(error) = open_other_browser(studio.url()) {
+                    self.show();
+                    message(self.window, &error.to_string());
+                }
+            }
+        }
         let messages: Vec<_> = self
             .studio
             .as_ref()
@@ -344,6 +361,7 @@ impl App {
             self.studio = Some(Studio::open(self.directory.clone())?);
         }
         let (studio, _) = self.studio.as_ref().unwrap();
+        let previous = studio.opened();
         let url = wide(studio.url());
         let result = unsafe {
             ShellExecuteW(
@@ -356,10 +374,9 @@ impl App {
             )
         };
         if result as usize <= 32 {
-            return Err(io::Error::other(
-                "Could not open SignalRust Studio in the default browser.",
-            ));
+            return open_other_browser(studio.url());
         }
+        self.browser_check = Some((Instant::now() + Duration::from_secs(4), previous));
         Ok(())
     }
 
@@ -682,4 +699,24 @@ fn message(window: HWND, body: &str) {
             MB_OK | MB_ICONERROR,
         )
     };
+}
+
+fn open_other_browser(url: &str) -> io::Result<()> {
+    const CANDIDATES: [&str; 2] = [
+        r"Google\Chrome\Application\chrome.exe",
+        r"Mozilla Firefox\firefox.exe",
+    ];
+    for executable in CANDIDATES {
+        for variable in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+            if let Some(directory) = env::var_os(variable) {
+                let browser = PathBuf::from(directory).join(executable);
+                if browser.is_file() && BrowserCommand::new(browser).arg(url).spawn().is_ok() {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Err(io::Error::other(
+        "Could not open SignalRust Studio in an installed browser.",
+    ))
 }

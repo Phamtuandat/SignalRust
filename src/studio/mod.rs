@@ -9,7 +9,7 @@ use std::io::{self, Read};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
@@ -45,6 +45,7 @@ pub struct Message {
 pub struct Studio {
     url: String,
     stopped: Arc<AtomicBool>,
+    opened: Arc<AtomicUsize>,
 }
 
 impl Studio {
@@ -59,6 +60,8 @@ impl Studio {
         let (commands, receiver) = mpsc::sync_channel(16);
         let stopped = Arc::new(AtomicBool::new(false));
         let running = Arc::clone(&stopped);
+        let opened = Arc::new(AtomicUsize::new(0));
+        let page_requests = Arc::clone(&opened);
         std::thread::Builder::new()
             .name("signalrust-studio".into())
             .spawn(move || {
@@ -67,6 +70,7 @@ impl Studio {
                     authority,
                     token,
                     commands,
+                    opened: page_requests,
                 };
                 while !running.load(Ordering::Relaxed) {
                     match server.recv_timeout(Duration::from_millis(250)) {
@@ -79,11 +83,22 @@ impl Studio {
                     }
                 }
             })?;
-        Ok((Self { url, stopped }, receiver))
+        Ok((
+            Self {
+                url,
+                stopped,
+                opened,
+            },
+            receiver,
+        ))
     }
 
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    pub fn opened(&self) -> usize {
+        self.opened.load(Ordering::Relaxed)
     }
 }
 
@@ -98,6 +113,7 @@ struct Controller {
     authority: String,
     token: String,
     commands: SyncSender<Message>,
+    opened: Arc<AtomicUsize>,
 }
 
 type Reply = Response<std::io::Cursor<Vec<u8>>>;
@@ -113,7 +129,10 @@ impl Controller {
         }
         if *request.method() == Method::Get {
             match request.url() {
-                "/" => return html(include_str!("../../ui/studio/index.html"), false),
+                "/" => {
+                    self.opened.fetch_add(1, Ordering::Relaxed);
+                    return html(include_str!("../../ui/studio/index.html"), false);
+                }
                 "/studio.css" => {
                     return data(
                         200,

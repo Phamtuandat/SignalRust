@@ -185,8 +185,8 @@ impl Controller {
                 .device
                 .read_timeout(&mut report, 50)
                 .map_err(io::Error::other)?;
-            if size >= 8 && report[..2] == [1, 0x80] && report[6] == port && report[7] <= 1 {
-                return Ok(report[7] == 1);
+            if let Some(enabled) = parse_gen2_mode(&report[..size], port) {
+                return Ok(enabled);
             }
         }
         Err(io::Error::new(
@@ -209,6 +209,24 @@ impl Controller {
             ));
         }
         Ok(())
+    }
+}
+
+fn parse_gen2_mode(report: &[u8], port: u8) -> Option<bool> {
+    // MS-7D99 can use a common 0x5a acknowledgement while echoing the port and reserved bytes.
+    let (reply_port, mode) = match report {
+        [1, 0x80, _, _, _, _, reply_port, mode, ..] => (*reply_port, *mode),
+        [1, 0x5a, 0, 0, 0, 0, reply_port, mode, ..] if report.len() == 64 => (*reply_port, *mode),
+        _ => return None,
+    };
+    if reply_port == port {
+        match mode {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    } else {
+        None
     }
 }
 
@@ -304,6 +322,22 @@ fn combined_report(report: &mut ColorReport, strips: [&[Color]; 2], rgb: Color) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_port_mode_from_the_ms_7d99_acknowledgement_and_command_echo() {
+        let mut ack = [0; 64];
+        ack[..8].copy_from_slice(&[1, 0x5a, 0, 0, 0, 0, 1, 0]);
+        assert_eq!(parse_gen2_mode(&ack, 0), None);
+        assert_eq!(parse_gen2_mode(&ack, 1), Some(false));
+        assert_eq!(parse_gen2_mode(&ack[..8], 1), None);
+        ack[7] = 1;
+        assert_eq!(parse_gen2_mode(&ack, 1), Some(true));
+        ack[7] = 2;
+        assert_eq!(parse_gen2_mode(&ack, 1), None);
+        ack[..8].copy_from_slice(&[1, 0x5a, 0xcc, 0xcc, 0xcc, 0xcc, 1, 1]);
+        assert_eq!(parse_gen2_mode(&ack, 1), None);
+        assert_eq!(parse_gen2_mode(&[1, 0x80, 0, 0, 0, 0, 0, 1], 0), Some(true));
+    }
 
     #[test]
     fn combined_report_keeps_empty_header_slot_and_rgb_first() {

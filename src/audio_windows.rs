@@ -1,8 +1,7 @@
 use super::{FFT_SIZE, Stereo};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig};
+use cpal::{ErrorKind, FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig};
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -10,12 +9,12 @@ struct Ring {
     frames: [Stereo; FFT_SIZE],
     next: usize,
     updated: Option<Instant>,
+    failure: Option<cpal::Error>,
 }
 
 pub struct Loopback {
     _stream: Stream,
     ring: Arc<Mutex<Ring>>,
-    failed: Arc<AtomicBool>,
     pub sample_rate: u32,
 }
 
@@ -36,15 +35,15 @@ impl Loopback {
             frames: [[0.0; 2]; FFT_SIZE],
             next: 0,
             updated: None,
+            failure: None,
         }));
-        let failed = Arc::new(AtomicBool::new(false));
         let stream = match supported.sample_format() {
-            SampleFormat::F32 => build::<f32>(&device, config, &ring, &failed),
-            SampleFormat::F64 => build::<f64>(&device, config, &ring, &failed),
-            SampleFormat::I16 => build::<i16>(&device, config, &ring, &failed),
-            SampleFormat::I24 => build::<cpal::I24>(&device, config, &ring, &failed),
-            SampleFormat::I32 => build::<i32>(&device, config, &ring, &failed),
-            SampleFormat::U16 => build::<u16>(&device, config, &ring, &failed),
+            SampleFormat::F32 => build::<f32>(&device, config, &ring),
+            SampleFormat::F64 => build::<f64>(&device, config, &ring),
+            SampleFormat::I16 => build::<i16>(&device, config, &ring),
+            SampleFormat::I24 => build::<cpal::I24>(&device, config, &ring),
+            SampleFormat::I32 => build::<i32>(&device, config, &ring),
+            SampleFormat::U16 => build::<u16>(&device, config, &ring),
             format => {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
@@ -56,21 +55,20 @@ impl Loopback {
         Ok(Self {
             _stream: stream,
             ring,
-            failed,
             sample_rate,
         })
     }
 
     pub fn read(&self, output: &mut [Stereo]) -> io::Result<()> {
-        if self.failed.load(Ordering::Relaxed) {
-            return Err(io::Error::other(
-                "Windows audio loopback stopped. Check the default playback device.",
-            ));
-        }
         let ring = self
             .ring
             .lock()
             .map_err(|_| io::Error::other("audio capture buffer unavailable"))?;
+        if let Some(error) = &ring.failure {
+            return Err(io::Error::other(format!(
+                "Windows audio loopback stopped: {error}"
+            )));
+        }
         if ring
             .updated
             .is_some_and(|updated| updated.elapsed() < Duration::from_millis(250))
@@ -89,14 +87,13 @@ fn build<T>(
     device: &cpal::Device,
     config: StreamConfig,
     ring: &Arc<Mutex<Ring>>,
-    failed: &Arc<AtomicBool>,
 ) -> io::Result<Stream>
 where
     T: SizedSample,
     f32: FromSample<T>,
 {
     let data = Arc::clone(ring);
-    let failed = Arc::clone(failed);
+    let error_state = Arc::clone(ring);
     let channels = usize::from(config.channels);
     if channels == 0 {
         return Err(io::Error::new(
@@ -122,7 +119,14 @@ where
                     }
                 }
             },
-            move |_| failed.store(true, Ordering::Relaxed),
+            move |error| {
+                // WASAPI keeps capturing after a packet discontinuity.
+                if error.kind() != ErrorKind::Xrun
+                    && let Ok(mut ring) = error_state.lock()
+                {
+                    ring.failure.get_or_insert(error);
+                }
+            },
             Some(Duration::from_secs(2)),
         )
         .map_err(io::Error::other)

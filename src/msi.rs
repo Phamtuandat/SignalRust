@@ -84,9 +84,22 @@ impl Controller {
             return Ok(());
         }
 
-        // Direct streaming uses the legacy ARGB wire mode. Switch only active ports.
-        for (port, count) in self.counts.into_iter().enumerate() {
-            if count > 0 && self.gen2_enabled(port as u8)? {
+        // Read every active port before switching any to the legacy ARGB wire mode.
+        let mut gen2_enabled = [false; 2];
+        for (port, enabled) in gen2_enabled.iter_mut().enumerate() {
+            if self.counts[port] > 0 {
+                match self.gen2_enabled(port as u8) {
+                    Ok(state) => *enabled = state,
+                    Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                        self.mode = Mode::Zones;
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        for (port, enabled) in gen2_enabled.into_iter().enumerate() {
+            if enabled {
                 self.disabled_gen2[port] = true;
                 self.set_gen2(port as u8, false)?;
                 thread::sleep(Duration::from_secs(1));
@@ -178,7 +191,7 @@ impl Controller {
         }
         Err(io::Error::new(
             io::ErrorKind::TimedOut,
-            "could not read MSI ARGB Gen2 mode. Try --zones",
+            "MSI ARGB Gen2 mode query timed out",
         ))
     }
 

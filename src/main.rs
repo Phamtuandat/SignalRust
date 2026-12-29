@@ -279,15 +279,19 @@ pub fn drive_canvas(
         Family::Msi => {
             let device = Family::Msi.open(selected)?;
             let mut controller = msi::Controller::new(device, [first, second], rgb != 0, zones)?;
-            println!(
-                "MSI canvas · {}",
-                if controller.per_led() {
-                    "per-LED ARGB"
-                } else {
-                    "one color per header"
-                }
-            );
+            let direct_requested = controller.per_led();
             let result = controller.start().and_then(|_| {
+                if direct_requested && !controller.per_led() {
+                    eprintln!("MSI ARGB Gen2 mode query timed out. Using one color per header.");
+                }
+                println!(
+                    "MSI canvas · {}",
+                    if controller.per_led() {
+                        "per-LED ARGB"
+                    } else {
+                        "one color per header"
+                    }
+                );
                 run(&mut |pixels| {
                     controller.render(
                         [&pixels[..first], &pixels[first..first + second]],

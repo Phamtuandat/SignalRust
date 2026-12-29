@@ -49,7 +49,7 @@ Runtime cục bộ chạy JavaScript nhúng của Lightscript HTML, lấy mặc 
 
 Dùng `--dry-run` để dựng hiệu ứng qua đầu vào trực tiếp mà không cần gửi màu qua USB. Trên macOS hoặc khi muốn lặp lại một phép thử, dùng `config.screen.toml` với `[screen] source = "image"` và đường dẫn ảnh PNG. Với âm thanh, đổi `[audio]` thành `source = "wav"` và `path = "local-test.wav"` trong một bản sao của cấu hình audio. WAV chỉ được phân tích. Các tệp PNG và WAV tính đường dẫn từ vị trí tệp TOML.
 
-Hai chế độ Screen Ambience và Audio Spectrum đã được kiểm tra từ nguồn PNG/WAV sang ảnh preview trên macOS. Trong phép đo dựng 1.000 khung hình từ PNG với layout CMK75, RSS cực đại là 11,0 MiB cho Standard và 11,2 MiB cho HD trên macOS ARM64. Audio Spectrum đo 9,6 MiB khi dựng 100 khung hình từ WAV. GDI và WASAPI đã biên dịch cho Windows x64 và cần kiểm tra tiếp trong phiên Windows thật. Phạm vi còn lại để thay thế SignalRGB gồm đọc thêm định dạng tài nguyên và preset cục bộ, mở rộng thiết bị, game meter/OCR, điều khiển quạt và LCD.
+Screen Ambience và Audio Spectrum đã được kiểm tra từ nguồn PNG/WAV sang ảnh preview trên macOS. Trong phép đo dựng 1.000 khung hình từ PNG với layout CMK75, RSS cực đại là 11,0 MiB cho Standard và 11,2 MiB cho HD trên macOS ARM64. Audio Spectrum đo 9,6 MiB khi dựng 100 khung hình từ WAV. Trên Windows 11 x64, GDI ghi nhận đúng ba vùng màu thử trên màn hình 2560×1440 và WASAPI loopback ghi nhận đúng tín hiệu thử 1 kHz. Phạm vi còn lại để thay thế SignalRGB gồm đọc thêm định dạng tài nguyên và preset cục bộ, mở rộng thiết bị, game meter/OCR, điều khiển quạt và LCD.
 
 ## Tệp sao lưu SignalRGB
 
@@ -101,7 +101,7 @@ cargo run --locked --release -- canvas signalrust-layout.json rainbow --fps 30
 cargo run --locked --release -- canvas signalrust-layout.json rainbow --zones
 ```
 
-Các điểm của mỗi `path` có tọa độ `[x, y]`, với gốc ở góc trên trái. SignalRust đặt các LED theo khoảng cách đều dọc đường đó, theo đúng thứ tự dây. Đảo các điểm để đổi hướng dải. `jargb1` và `jargb2` nhận tối đa 120 LED mỗi cổng theo plugin được phân tích. `jrgb1` nhận một màu cho cả cổng. Khi descriptor thiếu báo cáo cần cho chế độ từng LED, chương trình hiển thị thông báo và dùng một màu cho mỗi cổng MSI. Với Corsair, dùng `"device": "corsair"` và các cổng `channel1`, `channel2`.
+Các điểm của mỗi `path` có tọa độ `[x, y]`, với gốc ở góc trên trái. SignalRust đặt các LED theo khoảng cách đều dọc đường đó, theo đúng thứ tự dây. Đảo các điểm để đổi hướng dải. `jargb1` và `jargb2` nhận tối đa 120 LED mỗi cổng theo plugin được phân tích. `jrgb1` nhận một màu cho cả cổng. Khi thiếu báo cáo HID hoặc truy vấn ARGB Gen2 hết thời gian chờ, chương trình hiển thị thông báo và dùng một màu cho mỗi cổng MSI. Với Corsair, dùng `"device": "corsair"` và các cổng `channel1`, `channel2`.
 
 ## Plugin đã chọn cho bo MSI
 
@@ -109,7 +109,7 @@ Máy Windows đã được kiểm kê với bo **MSI B760M GAMING PLUS WIFI DDR4
 
 Chọn **MSI Mystic Light 185-byte** với VID/PID dự kiến `1462:7D99`. Tham chiếu là tệp `MSI_185Byte_Controller.js` trong thư mục `Plugins/Msi/185 Byte Motherboard Controller/` của gói SignalRGB 2.5.86. Mục `0x7D99` ở dòng 2161–2172 khai báo hai đầu ARGB V2 và một đầu RGB, khớp thông số bo. Plugin lấy danh sách PID từ bảng này và bổ sung tên bo qua WMI.
 
-SHA-256 của plugin là `78763b91d38ab9c1410599fb6ee2bf227dcbdeb5a50a560bcca3026c508f69db`. Bộ điều khiển Rust kiểm tra đúng VID/PID `1462:7D99` và kích thước báo cáo HID trước khi gửi màu. Nó đọc lại thiết lập `0x52`, dùng cờ lưu bằng `0`, và khôi phục thiết lập đã đọc khi thoát bình thường hoặc nhấn `Ctrl+C`. Chế độ ARGB từng LED dựa trên luồng `0x53` trong plugin. Thiết lập một màu theo vùng còn có tham chiếu từ triển khai cho một bo khác cùng mã MS-7D99. Việc điều khiển LED trên đúng bo B760M Gaming Plus WiFi DDR4 vẫn cần kiểm tra thực tế vì PC Windows hiện chưa kết nối được. [Tham chiếu báo cáo 0x52 cho MS-7D99](https://github.com/stephenlzc/msi-mystic-light-web/blob/main/REQUIREMENTS.md)
+SHA-256 của plugin là `78763b91d38ab9c1410599fb6ee2bf227dcbdeb5a50a560bcca3026c508f69db`. Bộ điều khiển Rust kiểm tra đúng VID/PID `1462:7D99` và kích thước báo cáo HID trước khi gửi màu. Nó đọc lại thiết lập `0x52`, dùng cờ lưu bằng `0`, và khôi phục thiết lập đã đọc khi thoát bình thường hoặc nhấn `Ctrl+C`. Chế độ ARGB từng LED dựa trên luồng `0x53` trong plugin. Trên bo MSI B760M GAMING PLUS WIFI DDR4 thử nghiệm, gửi màu theo cổng qua HID thành công khi chạy riêng và cùng CMK75. Truy vấn ARGB Gen2 hết thời gian chờ trên máy thử, nên chế độ từng LED vẫn cần xác nhận. [Tham chiếu báo cáo 0x52 cho MS-7D99](https://github.com/stephenlzc/msi-mystic-light-web/blob/main/REQUIREMENTS.md)
 
 ## Chạy prototype Corsair
 

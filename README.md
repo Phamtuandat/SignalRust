@@ -2,11 +2,19 @@
 
 SignalRust controls lighting over USB HID. It samples colors from a 2D canvas at each LED's position. Supported devices include MSI Mystic Light MS-7D99 motherboards, the Corsair Lighting Node Pro, and the FL-Esports CMK75 keyboard over wired USB. [How SignalRGB uses layouts](https://docs.signalrgb.com/guides/device-configuration/about-layouts/)
 
-## Windows tray settings
+## Lighting Studio
 
-Extract the Windows x64 release to the folder you want to keep and open `signalrust-tray.exe`. The tray app uses `config.toml` beside the executable by default. Use **Browse** to select another playback configuration, then select **Start lighting**. [Download the Windows x64 release](https://github.com/Phamtuandat/SignalRust/releases/latest)
+Extract the Windows x64 release to the folder you want to keep and open `signalrust-tray.exe`. SignalRust opens Studio in your default browser using a local-only connection managed by the tray app. [Download the Windows x64 release](https://github.com/Phamtuandat/SignalRust/releases/latest)
 
-- **Minimize to the system tray when closing** keeps lighting running when you close the settings window. This setting is enabled by default. Click the SignalRust tray icon to open the window again.
+- **Effects** lists the configured local Lightscripts. Select an effect, render its preview, adjust its parameters, and choose an output layout and frame rate. **Save** updates the TOML profile. **Apply & play** saves it and starts the effect on the devices in that layout.
+- **Layout** opens the built-in editor for the active layout. Move devices or strip points, adjust LED counts and brightness, and save to the current layout file. Apply the effect again to use the new layout during playback.
+- **Devices** lists recognized USB HID endpoints. **Settings** selects a packaged playback profile and shows its resource paths and Windows tray preferences.
+
+Studio uses `config.toml` next to the Windows executable by default. To select a custom TOML, open **Tray settings** from the SignalRust tray icon and use **Browse**. From a source checkout, run `cargo run --locked --release -- studio --config config.toml` and open the URL it prints. Keep the Studio command running while using the browser page.
+
+### Windows tray settings
+
+- **Minimize to the system tray when closing** keeps lighting running when you close the native settings window. This setting is enabled by default. The SignalRust tray icon opens Studio. Right-click it for **Tray settings** and playback controls.
 - **Start with Windows in the system tray** opens SignalRust in the background and starts the selected lighting configuration when you sign in. This setting is off by default and applies to the current Windows user. [How Windows starts apps at sign-in](https://learn.microsoft.com/windows/win32/setupapi/run-and-runonce-registry-keys)
 - **Stop lighting** ends playback and restores the lighting configuration supported by each controller. Choose **Exit SignalRust** from the tray icon's context menu to stop playback and close the app.
 

@@ -124,6 +124,44 @@ pub fn list(all: bool) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+#[derive(Serialize)]
+pub struct Endpoint {
+    pub family: Family,
+    pub index: usize,
+    pub name: String,
+    pub usb: String,
+    pub interface: i32,
+}
+
+pub fn inventory(identify_keyboard: bool) -> io::Result<Vec<Endpoint>> {
+    let api = HidApi::new().map_err(io::Error::other)?;
+    let mut devices = Vec::new();
+    for family in [Family::Msi, Family::Corsair, Family::Keyboard] {
+        for (index, info) in family.endpoints(&api).into_iter().enumerate() {
+            let name = if identify_keyboard
+                && family == Family::Keyboard
+                && info
+                    .open_device(&api)
+                    .ok()
+                    .and_then(|device| keyboard::inspect(device).ok())
+                    .is_some_and(|info| info.supported())
+            {
+                "FL-Esports CMK75"
+            } else {
+                family.name()
+            };
+            devices.push(Endpoint {
+                family,
+                index,
+                name: name.to_owned(),
+                usb: format!("{:04X}:{:04X}", info.vendor_id(), info.product_id()),
+                interface: info.interface_number(),
+            });
+        }
+    }
+    Ok(devices)
+}
+
 pub fn probe(index: Option<usize>) -> Result<(), Box<dyn Error>> {
     let device = Family::Msi.open(index)?;
     let reports = ReportSizes::read(&device)?;

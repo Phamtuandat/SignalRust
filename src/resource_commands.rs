@@ -8,7 +8,7 @@ use crate::screen::ScreenInput;
 use crate::{CanvasOptions, drive_canvas, frame_time, invalid, number, play as timed_frames};
 use std::error::Error;
 use std::fs::File;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -127,6 +127,17 @@ pub fn preview(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Err
     }
     let config = Config::read(Path::new(&path))?;
     let (script, _) = configured_script(&config)?;
+    let data = render_png(&config, &script, frame)?;
+    File::options()
+        .write(true)
+        .create_new(true)
+        .open(&output)?
+        .write_all(&data)?;
+    println!("{} · frame {frame} · {output}", script.title);
+    Ok(())
+}
+
+pub(crate) fn render_png(config: &Config, script: &Script, frame: u64) -> io::Result<Vec<u8>> {
     let [width, height] = preview_size(script.size);
     let points = (0..height).flat_map(|y| {
         (0..width).map(move |x| {
@@ -136,10 +147,10 @@ pub fn preview(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Err
             ]
         })
     });
-    let mut effect = Lightscript::new(&script, points, configured_inputs(&config, &script)?)?;
+    let mut effect = Lightscript::new(script, points, configured_inputs(config, script)?)?;
     let mut pixels: Vec<Color> = vec![[0; 3]; (width * height) as usize];
     let fps = config.playback()?.fps;
-    if uses_live_inputs(&config, &script) {
+    if uses_live_inputs(config, script) {
         let count = frame
             .checked_add(1)
             .ok_or_else(|| invalid("frame number is too large"))?;
@@ -151,15 +162,16 @@ pub fn preview(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Err
             effect.draw(frame_time(index, fps), 100, &mut pixels)?;
         }
     }
-    let file = File::options().write(true).create_new(true).open(&output)?;
-    let mut encoder = png::Encoder::new(io::BufWriter::new(file), width, height);
-    encoder.set_color(png::ColorType::Rgb);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header()?;
-    writer.write_image_data(pixels.as_flattened())?;
-    writer.finish()?;
-    println!("{} · frame {frame} · {output}", script.title);
-    Ok(())
+    let mut image = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut image, width, height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(pixels.as_flattened())?;
+        writer.finish()?;
+    }
+    Ok(image)
 }
 
 fn uses_live_inputs(config: &Config, script: &Script) -> bool {

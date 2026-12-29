@@ -1,10 +1,10 @@
 use std::env;
 use std::fs::{self, File};
 use std::io::{self, Read};
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 pub struct Playback {
     child: Child,
@@ -12,22 +12,23 @@ pub struct Playback {
 }
 
 impl Playback {
-    pub fn start(directory: &Path, config: &Path) -> io::Result<Self> {
+    pub fn start(executable: &Path, config: &Path) -> io::Result<Self> {
         let storage = env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(env::temp_dir)
             .join("SignalRust");
         fs::create_dir_all(&storage)?;
         let log = storage.join("playback.log");
-        let child = Command::new(directory.join("signalrust.exe"))
-            .current_dir(directory)
+        let mut command = Command::new(executable);
+        #[cfg(windows)]
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        let child = command
             .args(["play", "--config"])
             .arg(config)
             .arg("--stop-on-stdin-close")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(File::create(&log)?)
-            .creation_flags(CREATE_NO_WINDOW)
             .spawn()?;
         Ok(Self { child, log })
     }

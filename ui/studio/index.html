@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>SignalRust Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/studio.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></div><div><strong>SignalRust</strong><span>Lighting Studio</span></div></div>
+      <nav aria-label="Workspace">
+        <button data-page="effects" aria-current="page"><span class="nav-icon" aria-hidden="true">◈</span>Effects</button>
+        <button data-page="layout"><span class="nav-icon" aria-hidden="true">⊞</span>Layout</button>
+        <button data-page="devices"><span class="nav-icon" aria-hidden="true">⌘</span>Devices</button>
+        <button data-page="settings"><span class="nav-icon" aria-hidden="true">☷</span>Settings</button>
+      </nav>
+      <div class="sidebar-footer"><span class="connection-dot"></span><span id="connection">Connecting to SignalRust</span></div>
+    </aside>
+    <main>
+      <header class="topbar">
+        <div class="crumb"><span>Workspace</span><span aria-hidden="true">/</span><strong id="page-label">Effects</strong></div>
+        <div class="top-actions"><span class="playback"><span class="playback-dot" id="playback-dot"></span><span id="playback-status">Stopped</span></span><button id="stop" class="secondary" disabled>Stop lighting</button></div>
+      </header>
+      <div class="content">
+        <div id="notice" class="notice" role="status" hidden></div>
+        <section id="page-effects">
+          <div class="page-header"><div><h1>Lighting effects</h1><p>Browse your local library and tune the colors, motion, and placement.</p></div><button id="reload" class="secondary">Refresh library</button></div>
+          <div class="workspace">
+            <div class="effect-column">
+              <section class="preview" aria-label="Effect preview">
+                <div class="preview-image" id="preview-surface"><img id="preview-image" alt="Rendered lighting effect" hidden><div class="preview-grid"></div><p id="preview-placeholder">Select an effect to render a preview.</p></div>
+                <div class="preview-caption"><div><span class="small-label">PREVIEW</span><h2 id="preview-title">Lighting canvas</h2><p id="preview-description"></p></div><button id="preview" class="secondary" disabled>Render preview</button></div>
+              </section>
+              <section class="library" aria-labelledby="library-heading">
+                <div class="section-header"><div><h2 id="library-heading">Effect library</h2><p id="effect-count">Loading effects…</p></div><input id="filter" type="search" aria-label="Filter effects" placeholder="Find an effect"></div>
+                <div id="effect-list" class="effect-list"></div>
+              </section>
+            </div>
+            <aside class="inspector">
+              <div class="panel-heading"><span class="small-label">INSPECTOR</span><h2>Effect controls</h2><p id="parameter-summary">Select an effect to customize it.</p></div>
+              <div id="parameters" class="controls"></div>
+              <div class="output-controls">
+                <h3>Output</h3>
+                <label for="layout-choice">Device layout</label><select id="layout-choice" disabled></select>
+                <label for="fps">Frame rate</label><div class="input-unit"><input id="fps" type="number" min="1" max="60" value="30"><span>FPS</span></div>
+              </div>
+              <div class="inspector-actions"><button id="save" class="secondary" disabled>Save</button><button id="apply" class="primary" disabled>Apply &amp; play</button></div>
+            </aside>
+          </div>
+        </section>
+        <section id="page-layout" hidden>
+          <div class="page-header"><div><h1>Device layout</h1><p>Adjust placement, strip paths, LED counts, and brightness for the active layout.</p></div><button id="reload-layout" class="secondary">Reload layout</button></div>
+          <iframe id="layout-editor" title="SignalRust device layout editor"></iframe>
+        </section>
+        <section id="page-devices" hidden>
+          <div class="page-header"><div><h1>Connected devices</h1><p>USB HID endpoints recognized by SignalRust.</p></div><button id="scan-devices" class="secondary">Scan devices</button></div>
+          <div id="device-list" class="device-list"></div>
+        </section>
+        <section id="page-settings" hidden>
+          <div class="page-header"><div><h1>Settings</h1><p>Choose a playback profile and how SignalRust opens on Windows.</p></div></div>
+          <div class="settings-grid">
+            <section class="settings-card"><h2>Playback profile</h2><label for="profile">Profile</label><select id="profile"></select><p id="config-path" class="path"></p><h3>Resource folders</h3><ul id="sources" class="paths"></ul></section>
+            <section class="settings-card"><h2>Windows tray</h2><div id="preferences" hidden><label class="switch"><span>Minimize to tray on close</span><input id="minimize" type="checkbox"></label><label class="switch"><span>Start with Windows in the tray</span><input id="startup" type="checkbox"></label></div><p id="no-preferences" hidden>Open Studio from the Windows tray app to change these settings.</p></section>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

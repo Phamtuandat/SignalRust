@@ -1,5 +1,6 @@
-use super::playback::Playback;
 use super::settings::{Settings, wide};
+use signalrust::studio::playback::Playback;
+use signalrust::studio::{Command, Message, Preferences, Status, Studio};
 use std::env;
 use std::ffi::OsStr;
 use std::io;
@@ -7,6 +8,7 @@ use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::Receiver;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT,
     POINT, WPARAM,
@@ -24,6 +26,7 @@ use windows_sys::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+    ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
@@ -40,6 +43,7 @@ const MINIMIZE: usize = 104;
 const STARTUP: usize = 105;
 const EXIT: usize = 106;
 const CLOSE: usize = 107;
+const SETTINGS_WINDOW: usize = 108;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
@@ -59,6 +63,9 @@ struct App {
     executable: PathBuf,
     directory: PathBuf,
     playback: Option<Playback>,
+    studio: Option<(Studio, Receiver<Message>)>,
+    playback_message: String,
+    restart: bool,
     closing: bool,
 }
 
@@ -86,6 +93,7 @@ pub fn main() {
 
 fn run() -> io::Result<()> {
     let minimized = env::args_os().skip(1).any(|arg| arg == "--minimized");
+    let settings_window = env::args_os().skip(1).any(|arg| arg == "--settings");
     let handle = unsafe { CreateMutexW(null(), 0, w!("Local\\SignalRustTray")) };
     if handle.is_null() {
         return Err(io::Error::last_os_error());
@@ -94,7 +102,18 @@ fn run() -> io::Result<()> {
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         let existing = unsafe { FindWindowW(w!("SignalRustTray"), null()) };
         if !minimized && !existing.is_null() {
-            unsafe { PostMessageW(existing, ACTION, OPEN, 0) };
+            unsafe {
+                PostMessageW(
+                    existing,
+                    ACTION,
+                    if settings_window {
+                        SETTINGS_WINDOW
+                    } else {
+                        OPEN
+                    },
+                    0,
+                )
+            };
         }
         return Ok(());
     }
@@ -115,6 +134,9 @@ fn run() -> io::Result<()> {
         executable,
         directory,
         playback: None,
+        studio: None,
+        playback_message: String::new(),
+        restart: false,
         closing: false,
     };
     if unsafe { SetTimer(window, TIMER, 250, None) } == 0 {
@@ -125,8 +147,10 @@ fn run() -> io::Result<()> {
     app.status("Lighting stopped.");
     if minimized {
         app.start_playback();
-    } else {
+    } else if settings_window {
         app.show();
+    } else {
+        app.action(OPEN);
     }
     let mut event = MSG::default();
     loop {
@@ -236,7 +260,8 @@ impl App {
             return;
         }
         let result = match action {
-            OPEN => {
+            OPEN => self.open_studio(),
+            SETTINGS_WINDOW => {
                 self.show();
                 Ok(())
             }
@@ -245,6 +270,7 @@ impl App {
                 Ok(())
             }
             STOP => {
+                self.restart = false;
                 self.stop_playback();
                 Ok(())
             }
@@ -266,6 +292,7 @@ impl App {
             }
             CLOSE | EXIT => {
                 self.closing = true;
+                self.restart = false;
                 self.stop_playback();
                 self.tick();
                 return;
@@ -273,12 +300,25 @@ impl App {
             _ => Ok(()),
         };
         if let Err(error) = result {
+            self.show();
             message(self.window, &error.to_string());
         }
         self.update_controls();
     }
 
     fn tick(&mut self) {
+        let messages: Vec<_> = self
+            .studio
+            .as_ref()
+            .map(|(_, receiver)| receiver.try_iter().collect())
+            .unwrap_or_default();
+        for request in messages {
+            let outcome = self
+                .studio_command(request.command)
+                .map(|()| self.studio_status())
+                .map_err(|issue| issue.to_string());
+            let _ = request.reply.send(outcome);
+        }
         self.icon.ensure_visible();
         if let Some(playback) = &mut self.playback {
             match playback.completed() {
@@ -291,14 +331,98 @@ impl App {
                 Err(error) => self.status(&format!("Could not check lighting status: {error}")),
             }
         }
+        if !self.closing && self.playback.is_none() && std::mem::take(&mut self.restart) {
+            self.start_playback();
+        }
         if self.closing && self.playback.is_none() {
             unsafe { DestroyWindow(self.window) };
         }
     }
 
+    fn open_studio(&mut self) -> io::Result<()> {
+        if self.studio.is_none() {
+            self.studio = Some(Studio::open(self.directory.clone())?);
+        }
+        let (studio, _) = self.studio.as_ref().unwrap();
+        let url = wide(studio.url());
+        let result = unsafe {
+            ShellExecuteW(
+                self.window,
+                w!("open"),
+                url.as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if result as usize <= 32 {
+            return Err(io::Error::other(
+                "Could not open SignalRust Studio in the default browser.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn studio_status(&self) -> Status {
+        Status {
+            config: self.settings.config.clone(),
+            playback: match &self.playback {
+                Some(playback) if playback.stopping() => "stopping",
+                Some(_) => "playing",
+                None => "stopped",
+            },
+            message: self.playback_message.clone(),
+            preferences: Some(Preferences {
+                minimize_on_close: self.settings.minimize_on_close,
+                start_with_windows: self.settings.start_with_windows,
+            }),
+        }
+    }
+
+    fn studio_command(&mut self, command: Command) -> io::Result<()> {
+        if self.closing {
+            return Err(io::Error::other("SignalRust is closing"));
+        }
+        let changed = !matches!(&command, Command::Status);
+        match command {
+            Command::Status => (),
+            Command::Play if self.playback.is_some() => {
+                self.restart = true;
+                self.stop_playback();
+            }
+            Command::Play => self.start_playback(),
+            Command::Stop => {
+                self.restart = false;
+                self.stop_playback();
+            }
+            Command::Profile(path) if self.playback.is_none() => self.settings.set_config(path)?,
+            Command::Profile(_) => {
+                return Err(io::Error::other(
+                    "Stop lighting before changing the profile",
+                ));
+            }
+            Command::Preferences(preferences) => {
+                if preferences.minimize_on_close != self.settings.minimize_on_close {
+                    self.settings.set_minimize(preferences.minimize_on_close)?;
+                }
+                if preferences.start_with_windows != self.settings.start_with_windows {
+                    self.settings
+                        .set_startup(preferences.start_with_windows, &self.executable)?;
+                }
+            }
+        }
+        if changed {
+            self.update_controls();
+        }
+        Ok(())
+    }
+
     fn start_playback(&mut self) {
         if self.playback.is_none() {
-            match Playback::start(&self.directory, &self.settings.config) {
+            match Playback::start(
+                &self.directory.join("signalrust.exe"),
+                &self.settings.config,
+            ) {
                 Ok(playback) => {
                     self.playback = Some(playback);
                     self.status("Lighting running.");
@@ -333,7 +457,8 @@ impl App {
         set_check(self.controls.startup, self.settings.start_with_windows);
     }
 
-    fn status(&self, text: &str) {
+    fn status(&mut self, text: &str) {
+        self.playback_message = text.to_owned();
         unsafe { SetWindowTextW(self.controls.status, wide(text).as_ptr()) };
     }
 
@@ -378,6 +503,7 @@ impl Controls {
         let browse = button(w!("Browse…"), [411, 38, 83, 25], BROWSE)?;
         let start = button(w!("Start lighting"), [16, 76, 113, 28], START)?;
         let stop = button(w!("Stop lighting"), [139, 76, 113, 28], STOP)?;
+        button(w!("Open Studio"), [262, 76, 113, 28], OPEN)?;
         let checkbox = |text, rect, id| {
             add(
                 w!("BUTTON"),
@@ -491,7 +617,8 @@ fn tray_menu(window: HWND, playing: bool) -> usize {
         if menu.is_null() {
             return 0;
         }
-        AppendMenuW(menu, MF_STRING, OPEN, w!("Open SignalRust"));
+        AppendMenuW(menu, MF_STRING, OPEN, w!("Open Studio"));
+        AppendMenuW(menu, MF_STRING, SETTINGS_WINDOW, w!("Tray settings"));
         if playing {
             AppendMenuW(menu, MF_STRING, STOP, w!("Stop lighting"));
         } else {

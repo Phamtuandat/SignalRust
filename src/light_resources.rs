@@ -1,5 +1,6 @@
 use crate::invalid;
 use scraper::{Html, Selector};
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read};
@@ -226,13 +227,25 @@ fn scan(root: &Path, directory: &Path, out: &mut BTreeSet<String>, depth: usize)
 
 pub struct Script {
     pub title: String,
+    pub description: String,
     pub canvas_id: String,
     pub size: [u32; 2],
     pub parameters: BTreeMap<String, serde_json::Value>,
+    pub controls: Vec<EffectControl>,
     pub code: Vec<String>,
     pub needs_screen: bool,
     pub needs_audio: bool,
     pub requires_host: bool,
+}
+
+#[derive(Serialize)]
+pub struct EffectControl {
+    pub name: String,
+    pub label: String,
+    pub kind: String,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub choices: Vec<String>,
 }
 
 impl Script {
@@ -264,10 +277,17 @@ impl Script {
         };
         let size = [dimension("width", 320)?, dimension("height", 200)?];
         let mut parameters = BTreeMap::new();
+        let mut controls = Vec::new();
+        let mut description = String::new();
         let mut requires_host = false;
         let mut needs_screen = false;
         let mut needs_audio = false;
         for meta in doc.select(&select("meta")) {
+            if description.is_empty()
+                && let Some(value) = meta.attr("description")
+            {
+                description = value.to_owned();
+            }
             needs_screen |= meta.attr("zone").is_some() || meta.attr("screen").is_some();
             needs_audio |= meta.attr("audio").is_some();
             requires_host |= ["image", "meter"]
@@ -295,7 +315,24 @@ impl Script {
                     },
                     _ => default.into(),
                 };
-                parameters.entry(name.to_owned()).or_insert(value);
+                parameters.entry(name.to_owned()).or_insert_with(|| {
+                    controls.push(EffectControl {
+                        name: name.to_owned(),
+                        label: meta.attr("label").unwrap_or(name).to_owned(),
+                        kind: meta.attr("type").unwrap_or("textfield").to_owned(),
+                        min: meta.attr("min").and_then(|value| value.parse().ok()),
+                        max: meta.attr("max").and_then(|value| value.parse().ok()),
+                        choices: meta
+                            .attr("values")
+                            .unwrap_or_default()
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty())
+                            .map(str::to_owned)
+                            .collect(),
+                    });
+                    value
+                });
             }
         }
         let mut code = Vec::new();
@@ -331,9 +368,11 @@ impl Script {
         }
         Ok(Self {
             title,
+            description,
             canvas_id,
             size,
             parameters,
+            controls,
             code,
             needs_screen,
             needs_audio,

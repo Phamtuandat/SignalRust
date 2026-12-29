@@ -67,6 +67,7 @@
   const byId = id => document.getElementById(id);
   const initial = JSON.parse(byId('initial').textContent);
   const effect = initial.effect;
+  const managed = window.parent !== window && location.pathname === '/layout-editor';
   let layout, width, height, msi, keyboardOnly, ports;
   const stage = byId('stage');
   const ctx = stage.getContext('2d');
@@ -396,11 +397,24 @@
     if (path.length > 1) { path.splice(vertex,1); vertex = Math.min(vertex,path.length-1); sync(); }
   };
   byId('save').onclick = () => {
+    if (managed) {
+      window.parent.postMessage({ type: 'signalrust-save-layout', layout }, location.origin);
+      return;
+    }
     const url = URL.createObjectURL(new Blob([JSON.stringify(layout,null,2)+'\n'],{type:'application/json'}));
     const link = document.createElement('a'); link.href = url; link.download = 'signalrust-layout.json';
     link.click(); setTimeout(() => URL.revokeObjectURL(url),1000);
     byId('status').textContent = 'Đã xuất layout để dùng với lệnh signalrust canvas.';
   };
   configure(initial.layout); requestAnimationFrame(paint);
+  if (managed) {
+    byId('save').textContent = 'Save layout';
+    window.addEventListener('message', event => {
+      if (event.source !== window.parent || event.origin !== location.origin) return;
+      if (event.data?.type === 'signalrust-layout' && checkLayout(event.data.layout)) configure(event.data.layout);
+      if (event.data?.type === 'signalrust-layout-result') byId('status').textContent = event.data.message;
+    });
+    window.parent.postMessage({ type: 'signalrust-layout-ready' }, location.origin);
+  }
 </script>
 </html>

@@ -163,17 +163,38 @@ pub fn inventory(identify_keyboard: bool) -> io::Result<Vec<Endpoint>> {
 }
 
 pub fn probe(index: Option<usize>) -> Result<(), Box<dyn Error>> {
-    let device = Family::Msi.open(index)?;
-    let reports = ReportSizes::read(&device)?;
-    msi::confirm_settings(&device, &reports)?;
+    let report = probe_msi(index)?;
     println!(
         "MSI 1462:7d99 · settings=0x52/{} bytes · direct=0x53/{} bytes · ARGB mode output={} bytes",
-        reports.settings, reports.colors, reports.gen2_output
+        report.settings_bytes, report.direct_bytes, report.argb_output_bytes
     );
-    if reports.colors == 725 && reports.gen2_output == 64 {
+    if report.per_led_descriptor {
         println!("Descriptor supports per-LED ARGB streaming. JRGB1 always uses one color.");
     } else {
         println!("Descriptor supports one color per header.");
     }
     Ok(())
+}
+
+#[derive(Serialize)]
+pub struct MsiReport {
+    settings_bytes: usize,
+    direct_bytes: usize,
+    argb_output_bytes: usize,
+    per_led_descriptor: bool,
+}
+
+pub fn probe_msi(index: Option<usize>) -> io::Result<MsiReport> {
+    let device = Family::Msi
+        .open(index)
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let reports =
+        ReportSizes::read(&device).map_err(|error| io::Error::other(error.to_string()))?;
+    msi::confirm_settings(&device, &reports)?;
+    Ok(MsiReport {
+        settings_bytes: reports.settings,
+        direct_bytes: reports.colors,
+        argb_output_bytes: reports.gen2_output,
+        per_led_descriptor: reports.colors == 725 && reports.gen2_output == 64,
+    })
 }

@@ -155,6 +155,7 @@ fn canvas(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> 
     let mut fps = 30u32;
     let mut frames: Option<u64> = None;
     let mut dry_run = false;
+    let mut stop_on_stdin_close = false;
     let mut zones = false;
     let mut arduino = false;
     while let Some(option) = args.next() {
@@ -166,6 +167,7 @@ fn canvas(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> 
             "--fps" => fps = number(args.next(), "frame rate")?,
             "--frames" => frames = Some(number(args.next(), "frame count")?),
             "--dry-run" => dry_run = true,
+            "--stop-on-stdin-close" => stop_on_stdin_close = true,
             "--zones" if layout.device == Family::Msi => zones = true,
             "--arduino" if layout.device == Family::Corsair => arduino = true,
             _ => {
@@ -183,7 +185,7 @@ fn canvas(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> 
         frames,
         dry_run,
         live_inputs: false,
-        stop_on_stdin_close: false,
+        stop_on_stdin_close,
         zones,
         arduino,
     };

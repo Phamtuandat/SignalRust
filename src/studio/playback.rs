@@ -1,3 +1,4 @@
+use crate::lighting::Color;
 use std::env;
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -13,23 +14,50 @@ pub struct Playback {
     log: PathBuf,
     output: PathBuf,
     ready: bool,
+    testing: bool,
 }
 
 impl Playback {
     pub fn start(executable: &Path, config: &Path) -> io::Result<Self> {
-        let storage = env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(env::temp_dir)
-            .join("SignalRust");
+        let mut command = Command::new(executable);
+        command.args(["play", "--config"]).arg(config);
+        Self::launch(command, false)
+    }
+
+    pub fn test(executable: &Path, profile: &Path, [r, g, b]: Color) -> io::Result<Self> {
+        let config = super::project::raw_config(profile)?;
+        let playback = config.playback()?;
+        let layout = super::project::relative_to_profile(profile, &playback.layout);
+        let mut command = Command::new(executable);
+        command
+            .arg("canvas")
+            .arg(layout)
+            .arg(format!("{r:02x}{g:02x}{b:02x}"))
+            .args(["--fps", "20", "--frames", "40"]);
+        for (flag, index) in [
+            ("--device", playback.device),
+            ("--keyboard", playback.keyboard),
+        ] {
+            if let Some(index) = index {
+                command.arg(flag).arg(index.to_string());
+            }
+        }
+        for (flag, enabled) in [("--zones", playback.zones), ("--arduino", playback.arduino)] {
+            if enabled {
+                command.arg(flag);
+            }
+        }
+        Self::launch(command, true)
+    }
+
+    fn launch(mut command: Command, testing: bool) -> io::Result<Self> {
+        let storage = storage();
         fs::create_dir_all(&storage)?;
         let log = storage.join("playback.log");
         let output = storage.join("playback-output.log");
-        let mut command = Command::new(executable);
         #[cfg(windows)]
         command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
         let child = command
-            .args(["play", "--config"])
-            .arg(config)
             .arg("--stop-on-stdin-close")
             .stdin(Stdio::piped())
             .stdout(File::create(&output)?)
@@ -40,6 +68,7 @@ impl Playback {
             log,
             output,
             ready: false,
+            testing,
         })
     }
 
@@ -53,6 +82,14 @@ impl Playback {
 
     pub fn ready(&self) -> bool {
         self.ready
+    }
+
+    pub fn ready_message(&self) -> &'static str {
+        if self.testing {
+            "Test color active."
+        } else {
+            "Lighting running."
+        }
     }
 
     pub fn refresh_ready(&mut self) -> bool {
@@ -71,7 +108,12 @@ impl Playback {
             return Ok(None);
         };
         if status.success() {
-            return Ok(Some("Lighting stopped.".into()));
+            let message = if self.testing && !self.stopping() {
+                "Color test complete. Device settings restored."
+            } else {
+                "Lighting stopped."
+            };
+            return Ok(Some(message.into()));
         }
         let log = read_log(&self.log);
         let text = String::from_utf8_lossy(&log);
@@ -82,6 +124,21 @@ impl Playback {
             .unwrap_or("Lighting stopped with an error.");
         Ok(Some(message.chars().take(240).collect()))
     }
+}
+
+fn storage() -> PathBuf {
+    env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir)
+        .join("SignalRust")
+}
+
+pub fn diagnostics() -> serde_json::Value {
+    let root = storage();
+    serde_json::json!({
+        "output": String::from_utf8_lossy(&read_log(&root.join("playback-output.log"))),
+        "errors": String::from_utf8_lossy(&read_log(&root.join("playback.log"))),
+    })
 }
 
 fn read_log(path: &Path) -> Vec<u8> {

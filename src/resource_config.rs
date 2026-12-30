@@ -52,24 +52,32 @@ impl Config {
         })?;
         let mut text = String::new();
         file.take(MAX_CONFIG_BYTES + 1).read_to_string(&mut text)?;
-        if text.len() as u64 > MAX_CONFIG_BYTES {
-            return Err(invalid("SignalRust config exceeds 64 KiB"));
-        }
-        let mut config: Self = toml::from_str(text.trim_start_matches('\u{feff}'))
-            .map_err(|error| invalid(format!("{}: {error}", path.display())))?;
+        let mut config = Self::parse(path, &text)?;
         let directory = path.parent().unwrap_or_else(|| Path::new("."));
         config.signalrgb.resolve(directory)?;
         if let Some(playback) = &mut config.playback {
             playback.layout = directory.join(&playback.layout);
-            if !(1..=60).contains(&playback.fps) {
-                return Err(invalid("playback.fps must be between 1 and 60"));
-            }
         }
         if let Some(crate::screen::Config::Image { path }) = &mut config.screen {
             *path = directory.join(&*path);
         }
         if let Some(crate::audio::Config::Wav { path }) = &mut config.audio {
             *path = directory.join(&*path);
+        }
+        Ok(config)
+    }
+
+    pub fn parse(path: &Path, text: &str) -> io::Result<Self> {
+        if text.len() as u64 > MAX_CONFIG_BYTES {
+            return Err(invalid("SignalRust config exceeds 64 KiB"));
+        }
+        let config: Self = toml::from_str(text.trim_start_matches('\u{feff}'))
+            .map_err(|error| invalid(format!("{}: {error}", path.display())))?;
+        config.signalrgb.configured()?;
+        if let Some(playback) = &config.playback
+            && !(1..=60).contains(&playback.fps)
+        {
+            return Err(invalid("playback.fps must be between 1 and 60"));
         }
         Ok(config)
     }
@@ -82,17 +90,24 @@ impl Config {
 }
 
 impl SignalRgb {
-    fn resolve(&mut self, directory: &Path) -> io::Result<()> {
-        let configured = match (self.source.take(), std::mem::take(&mut self.sources)) {
-            (Some(source), sources) if sources.is_empty() => vec![source],
+    pub fn configured(&self) -> io::Result<&[PathBuf]> {
+        let sources = match (&self.source, self.sources.as_slice()) {
+            (Some(source), []) => std::slice::from_ref(source),
             (None, sources) if !sources.is_empty() => sources,
             _ => return Err(invalid("set either signalrgb.source or signalrgb.sources")),
         };
+        if sources.iter().any(|source| source.as_os_str().is_empty()) {
+            return Err(invalid("SignalRGB source cannot be empty"));
+        }
+        Ok(sources)
+    }
+
+    fn resolve(&mut self, directory: &Path) -> io::Result<()> {
+        let configured = self.configured()?.to_vec();
+        self.source = None;
+        self.sources.clear();
         let multiple_sources = configured.len() > 1;
         for source in configured {
-            if source.as_os_str().is_empty() {
-                return Err(invalid("SignalRGB source cannot be empty"));
-            }
             if source == Path::new("installed") {
                 let local = env::var_os("LOCALAPPDATA").map(PathBuf::from);
                 let documents = documents_dir();

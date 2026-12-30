@@ -34,6 +34,7 @@ pub enum Command {
     Play,
     Stop,
     Profile(PathBuf),
+    Test(PathBuf, crate::lighting::Color),
     Preferences(Preferences),
 }
 
@@ -118,6 +119,13 @@ struct Controller {
 
 type Reply = Response<std::io::Cursor<Vec<u8>>>;
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProfileEdit<T> {
+    config: PathBuf,
+    value: T,
+}
+
 impl Controller {
     fn handle(&self, request: &mut Request) -> Reply {
         if header(request, "Host") != Some(self.authority.as_str()) {
@@ -173,6 +181,18 @@ impl Controller {
                 let idle = self.command(Command::Status)?.playback == "stopped";
                 json_response(crate::devices::inventory(idle)?)
             }
+            (Method::Post, "/api/probe-msi") => {
+                let index = body(request)?;
+                if self.command(Command::Status)?.playback != "stopped" {
+                    return Err(invalid("Stop lighting before reading the MSI controller"));
+                }
+                json_response(crate::devices::probe_msi(index)?)
+            }
+            (Method::Get, "/api/displays") => json_response(crate::screen::displays()?),
+            (Method::Get, "/api/diagnostics") => json_response(playback::diagnostics()),
+            (Method::Post, "/api/output-test") => self.edit(request, |path, color| {
+                self.command(Command::Test(path.to_owned(), color))
+            }),
             (Method::Get, "/api/layout") => {
                 let path = self.command(Command::Status)?.config;
                 json_response(project::layout(&path)?)
@@ -183,17 +203,16 @@ impl Controller {
                 project::save_layout(&path, draft)?;
                 json_response(json!({ "saved": true }))
             }
+            (Method::Post, "/api/layout-create") => self.edit(request, project::create_layout),
+            (Method::Post, "/api/layout-select") => self.edit(request, |path, choice: String| {
+                project::change_layout(path, &choice)
+            }),
             (Method::Post, "/api/preview") => {
                 let draft = body(request)?;
                 let path = self.command(Command::Status)?.config;
                 Ok(data(200, "image/png", project::preview(&path, draft)?))
             }
-            (Method::Post, "/api/playback") => {
-                let draft = body(request)?;
-                let path = self.command(Command::Status)?.config;
-                project::apply(&path, draft)?;
-                json_response(json!({ "saved": true }))
-            }
+            (Method::Post, "/api/playback") => self.edit(request, project::apply),
             (Method::Post, "/api/start") => json_response(self.command(Command::Play)?),
             (Method::Post, "/api/stop") => json_response(self.command(Command::Stop)?),
             (Method::Post, "/api/profile") => {
@@ -201,11 +220,35 @@ impl Controller {
                 let path = project::profile(&self.directory, &name)?;
                 json_response(self.command(Command::Profile(path))?)
             }
+            (Method::Get, "/api/profile-export") => json_response(project::export_profile(
+                &self.command(Command::Status)?.config,
+            )?),
+            (Method::Post, "/api/profile-create") => self.edit(request, |path, draft| {
+                project::create_profile(&self.directory, path, draft)
+            }),
+            (Method::Post, "/api/sources") => self.edit(request, project::save_sources),
+            (Method::Post, "/api/inputs") => self.edit(request, project::save_inputs),
+            (Method::Post, "/api/output") => self.edit(request, project::save_output),
             (Method::Post, "/api/preferences") => {
                 json_response(self.command(Command::Preferences(body(request)?))?)
             }
             _ => Ok(error(404, "Route not found")),
         }
+    }
+
+    fn edit<T: serde::de::DeserializeOwned, R: Serialize>(
+        &self,
+        request: &mut Request,
+        save: impl FnOnce(&Path, T) -> io::Result<R>,
+    ) -> io::Result<Reply> {
+        let edit: ProfileEdit<T> = body(request)?;
+        let path = self.command(Command::Status)?.config;
+        if path != edit.config {
+            return Err(invalid(
+                "The active profile changed. Reload Studio before saving.",
+            ));
+        }
+        json_response(save(&path, edit.value)?)
     }
 
     fn command(&self, command: Command) -> io::Result<Status> {
@@ -310,7 +353,7 @@ pub(crate) fn standalone(mut args: impl Iterator<Item = String>) -> Result<(), B
             && current.refresh_ready()
         {
             status.playback = "playing";
-            status.message = "Lighting running.".into();
+            status.message = current.ready_message().into();
         }
         if player.is_none() && std::mem::take(&mut restart) {
             match playback::Playback::start(&executable, &status.config) {
@@ -332,9 +375,24 @@ pub(crate) fn standalone(mut args: impl Iterator<Item = String>) -> Result<(), B
                     status.config = path;
                     Ok(())
                 }
-                Command::Profile(_) => Err("Stop lighting before changing the profile"),
+                Command::Profile(_) => Err("Stop lighting before changing the profile".to_owned()),
+                Command::Test(path, color)
+                    if player.is_none() && !restart && path == status.config =>
+                {
+                    playback::Playback::test(&executable, &path, color)
+                        .map(|test| {
+                            player = Some(test);
+                            status.playback = "starting";
+                            status.message = "Starting color test…".into();
+                        })
+                        .map_err(|error| error.to_string())
+                }
+                Command::Test(_, _) => Err(
+                    "Stop lighting and verify the active profile before running a color test"
+                        .to_owned(),
+                ),
                 Command::Preferences(_) => {
-                    Err("Windows tray settings are unavailable in this session")
+                    Err("Windows tray settings are unavailable in this session".to_owned())
                 }
                 Command::Play | Command::Stop => {
                     restart = matches!(request.command, Command::Play);
@@ -350,9 +408,7 @@ pub(crate) fn standalone(mut args: impl Iterator<Item = String>) -> Result<(), B
                     Ok(())
                 }
             };
-            let _ = request
-                .reply
-                .send(outcome.map(|()| status.clone()).map_err(str::to_owned));
+            let _ = request.reply.send(outcome.map(|()| status.clone()));
         }
     }
     if let Some(mut existing) = player {

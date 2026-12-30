@@ -346,7 +346,8 @@ impl App {
                 }
                 Ok(None) => {
                     if playback.refresh_ready() {
-                        self.status("Lighting running.");
+                        let message = playback.ready_message();
+                        self.status(message);
                     }
                 }
                 Err(error) => self.status(&format!("Could not check lighting status: {error}")),
@@ -421,6 +422,21 @@ impl App {
             Command::Profile(_) => {
                 return Err(io::Error::other(
                     "Stop lighting before changing the profile",
+                ));
+            }
+            Command::Test(path, color)
+                if self.playback.is_none() && !self.restart && path == self.settings.config =>
+            {
+                self.playback = Some(Playback::test(
+                    &self.directory.join("signalrust.exe"),
+                    &path,
+                    color,
+                )?);
+                self.status("Starting color test…");
+            }
+            Command::Test(_, _) => {
+                return Err(io::Error::other(
+                    "Stop lighting and verify the active profile before running a color test",
                 ));
             }
             Command::Preferences(preferences) => {

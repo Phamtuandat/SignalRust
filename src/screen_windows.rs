@@ -1,4 +1,4 @@
-use super::{HEIGHT, PIXELS, WIDTH};
+use super::{Display, HEIGHT, PIXELS, WIDTH};
 use std::ffi::c_void;
 use std::io;
 use std::ptr::{null, null_mut};
@@ -78,19 +78,19 @@ fn enumerate() -> io::Result<Vec<Monitor>> {
     Ok(monitors)
 }
 
-pub fn list() -> io::Result<()> {
-    for (index, monitor) in enumerate()?.iter().enumerate() {
-        let bounds = monitor.bounds;
-        println!(
-            "{index}\t{}×{} at {},{}{}",
-            bounds.right - bounds.left,
-            bounds.bottom - bounds.top,
-            bounds.left,
-            bounds.top,
-            if monitor.primary { " (primary)" } else { "" }
-        );
-    }
-    Ok(())
+pub fn displays() -> io::Result<Vec<Display>> {
+    Ok(enumerate()?
+        .into_iter()
+        .enumerate()
+        .map(|(index, monitor)| Display {
+            index,
+            x: monitor.bounds.left,
+            y: monitor.bounds.top,
+            width: monitor.bounds.right - monitor.bounds.left,
+            height: monitor.bounds.bottom - monitor.bounds.top,
+            primary: monitor.primary,
+        })
+        .collect())
 }
 
 pub struct Capture {

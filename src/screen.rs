@@ -1,5 +1,5 @@
 use crate::{invalid, lighting::Color};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ const COLS: usize = 28;
 const ROWS: usize = 20;
 const ZONES: usize = COLS * ROWS;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "source", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Config {
     Image {
@@ -203,14 +203,39 @@ pub fn over_black(color: u8, alpha: u8) -> u8 {
     ((u16::from(color) * u16::from(alpha) + 127) / 255) as u8
 }
 
-pub fn list_monitors() -> io::Result<()> {
+#[derive(Serialize)]
+pub struct Display {
+    pub index: usize,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub primary: bool,
+}
+
+pub fn displays() -> io::Result<Vec<Display>> {
     #[cfg(windows)]
-    return windows::list();
+    return windows::displays();
     #[cfg(not(windows))]
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "monitor enumeration is available on Windows",
     ))
+}
+
+pub fn list_monitors() -> io::Result<()> {
+    for display in displays()? {
+        println!(
+            "{}\t{}×{} at {},{}{}",
+            display.index,
+            display.width,
+            display.height,
+            display.x,
+            display.y,
+            if display.primary { " (primary)" } else { "" },
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -16,6 +16,8 @@
         <button data-page="effects" aria-current="page"><span class="nav-icon" aria-hidden="true">◈</span>Effects</button>
         <button data-page="layout"><span class="nav-icon" aria-hidden="true">⊞</span>Layout</button>
         <button data-page="devices"><span class="nav-icon" aria-hidden="true">⌘</span>Devices</button>
+        <button data-page="inputs"><span class="nav-icon" aria-hidden="true">◉</span>Inputs</button>
+        <button data-page="profiles"><span class="nav-icon" aria-hidden="true">▤</span>Profiles</button>
         <button data-page="settings"><span class="nav-icon" aria-hidden="true">☷</span>Settings</button>
       </nav>
       <div class="sidebar-footer"><span class="connection-dot"></span><span id="connection">Connecting to SignalRust</span></div>
@@ -23,7 +25,7 @@
     <main>
       <header class="topbar">
         <div class="crumb"><span>Workspace</span><span aria-hidden="true">/</span><strong id="page-label">Effects</strong></div>
-        <div class="top-actions"><span class="playback"><span class="playback-dot" id="playback-dot"></span><span id="playback-status">Stopped</span></span><button id="stop" class="secondary" disabled>Stop lighting</button></div>
+        <div class="top-actions"><span class="playback"><span class="playback-dot" id="playback-dot"></span><span id="playback-status">Stopped</span></span><button id="start" class="primary" disabled>Play profile</button><button id="stop" class="secondary" disabled hidden>Stop lighting</button></div>
       </header>
       <div class="content">
         <div id="notice" class="notice" role="status" hidden></div>
@@ -33,15 +35,15 @@
             <div class="effect-column">
               <section class="preview" aria-label="Effect preview">
                 <div class="preview-image" id="preview-surface"><img id="preview-image" alt="Rendered lighting effect" hidden><div class="preview-grid"></div><p id="preview-placeholder">Select an effect to render a preview.</p></div>
-                <div class="preview-caption"><div><span class="small-label">PREVIEW</span><h2 id="preview-title">Lighting canvas</h2><p id="preview-description"></p></div><button id="preview" class="secondary" disabled>Render preview</button></div>
+                <div class="preview-caption"><div><h2 id="preview-title">Lighting canvas</h2><p id="preview-description"></p></div><div class="actions"><button id="preview" class="secondary" disabled>Render preview</button><button id="download-preview" class="secondary" disabled>Save PNG</button></div></div>
               </section>
               <section class="library" aria-labelledby="library-heading">
-                <div class="section-header"><div><h2 id="library-heading">Effect library</h2><p id="effect-count">Loading effects…</p></div><input id="filter" type="search" aria-label="Filter effects" placeholder="Find an effect"></div>
+                <div class="section-header"><div><h2 id="library-heading">Effect library</h2><p id="effect-count">Loading effects…</p></div><div class="actions"><select id="effect-kind" aria-label="Effect category"><option value="">All effects</option><option value="canvas">Canvas</option><option value="screen">Screen reactive</option><option value="audio">Audio reactive</option><option value="blocked">Requires SignalRGB host</option></select><input id="filter" type="search" aria-label="Filter effects" placeholder="Find an effect"></div></div>
                 <div id="effect-list" class="effect-list"></div>
               </section>
             </div>
             <aside class="inspector">
-              <div class="panel-heading"><span class="small-label">INSPECTOR</span><h2>Effect controls</h2><p id="parameter-summary">Select an effect to customize it.</p></div>
+              <div class="panel-heading"><h2>Effect controls</h2><p id="parameter-summary">Select an effect to customize it.</p><button id="reset-parameters" class="secondary" disabled>Reset parameters</button></div>
               <div id="parameters" class="controls"></div>
               <div class="output-controls">
                 <h3>Output</h3>
@@ -54,16 +56,45 @@
         </section>
         <section id="page-layout" hidden>
           <div class="page-header"><div><h1>Device layout</h1><p>Adjust placement, strip paths, LED counts, and brightness for the active layout.</p></div><button id="reload-layout" class="secondary">Reload layout</button></div>
+          <div class="settings-grid workspace-section">
+            <section class="settings-card"><h2>Active layout</h2><label for="active-layout">Layout file</label><select id="active-layout"></select><div class="actions"><button class="primary" id="use-layout" disabled>Use layout</button><button class="secondary" id="export-layout" disabled>Export JSON</button></div><p id="layout-path" class="path"></p></section>
+            <form class="settings-card" id="create-layout"><h2>New layout</h2><label for="layout-name">Name</label><input type="text" id="layout-name" maxlength="64" required><label for="layout-file">Import JSON (optional)</label><input type="file" id="layout-file" accept=".json,application/json"><button class="secondary" type="submit">Create layout</button></form>
+          </div>
           <iframe id="layout-editor" title="SignalRust device layout editor"></iframe>
         </section>
         <section id="page-devices" hidden>
           <div class="page-header"><div><h1>Connected devices</h1><p>USB HID endpoints recognized by SignalRust.</p></div><button id="scan-devices" class="secondary">Scan devices</button></div>
           <div id="device-list" class="device-list"></div>
+          <div class="settings-grid workspace-section section-top">
+            <form class="settings-card" id="save-output"><h2>Output configuration</h2><p id="output-layout"></p><p id="led-counts" class="path"></p><label for="primary-endpoint" id="primary-label">Primary endpoint</label><input type="number" id="primary-endpoint" min="0" step="1" placeholder="Auto"><div class="fields" id="keyboard-output"><label for="keyboard-endpoint">Keyboard endpoint</label><input type="number" id="keyboard-endpoint" min="0" step="1" placeholder="Auto"></div><label class="switch" id="msi-output"><span>Use one color per MSI header</span><input type="checkbox" id="msi-zones"></label><label class="switch" id="corsair-output"><span>Use Corsair Arduino compatibility mode</span><input type="checkbox" id="corsair-arduino"></label><p>Leave an endpoint blank to detect it automatically. Saved settings take effect on the next playback.</p><button type="submit" id="output-submit" class="primary" disabled>Save output</button></form>
+            <section class="settings-card" aria-labelledby="diagnostics-heading"><h2 id="diagnostics-heading">Diagnostics</h2><label for="test-color">Test color</label><div class="actions"><input type="color" id="test-color" value="#55aaff"><button class="secondary" id="test-output" disabled>Test LEDs</button></div><p>Runs for two seconds using the saved layout and endpoints. Stop effect playback first.</p><button class="secondary" id="reload-diagnostics">Refresh playback logs</button><details open><summary>Playback output</summary><pre id="playback-log"></pre></details><details open><summary>Errors</summary><pre id="playback-errors"></pre></details></section>
+          </div>
+        </section>
+        <section id="page-inputs" hidden>
+          <div class="page-header"><div><h1>Reactive inputs</h1><p>Choose the screen and audio sources used by reactive effects in the active profile.</p></div></div>
+          <form id="save-inputs">
+            <div class="settings-grid workspace-section">
+              <section class="settings-card"><h2>Screen</h2><label for="screen-source">Source</label><select id="screen-source"><option value="">Profile default</option><option value="desktop">Windows desktop</option><option value="image">PNG image</option></select>
+                <div class="fields" id="screen-desktop" hidden><label for="monitor-index">Monitor index</label><input id="monitor-index" type="number" min="0" step="1" value="0"><label for="screen-fps">Capture rate (FPS)</label><input id="screen-fps" type="number" min="1" max="60" value="20"><button id="scan-displays" type="button" class="secondary">Find displays</button><div id="display-list" class="display-list"></div></div>
+                <div class="fields" id="screen-image" hidden><label for="screen-path">PNG file path</label><input id="screen-path" type="text" placeholder="captures/screen.png"></div>
+              </section>
+              <section class="settings-card"><h2>Audio</h2><label for="audio-source">Source</label><select id="audio-source"><option value="">Profile default</option><option value="loopback">Windows system audio</option><option value="wav">WAV file</option></select>
+                <div class="fields" id="audio-wav" hidden><label for="audio-path">WAV file path</label><input id="audio-path" type="text" placeholder="samples/reactive.wav"></div><p>Relative file paths are resolved from the active profile folder.</p><p id="input-help"></p></section>
+            </div>
+            <button type="submit" id="inputs-submit" class="primary" disabled>Save inputs</button>
+          </form>
+        </section>
+        <section id="page-profiles" hidden>
+          <div class="page-header"><div><h1>Playback profiles</h1><p>Keep separate effect, device, and input settings for each setup.</p></div></div>
+          <div class="settings-grid workspace-section">
+            <section class="settings-card"><h2>Active profile</h2><label for="profile">Profile</label><select id="profile"></select><p id="config-path" class="path"></p><div class="actions"><button id="export-profile" class="secondary">Export TOML</button><button id="reload-profile" class="secondary">Reload profile</button></div></section>
+            <form class="settings-card" id="create-profile"><h2>New profile</h2><label for="profile-name">Name</label><input type="text" id="profile-name" maxlength="64" required><label for="profile-file">Import TOML (optional)</label><input type="file" id="profile-file" accept=".toml"><p>Without a file, Studio copies the active profile. Imported relative paths start at the Studio folder.</p><button type="submit" class="secondary">Create profile</button></form>
+          </div>
+          <form class="settings-card" id="save-sources"><h2>Effect sources</h2><p>Add local Effects folders or SignalRGB .nupkg archives. Earlier sources take priority when they contain the same effect.</p><div id="source-list" class="fields"></div><div class="actions"><button id="add-source" type="button" class="secondary">Add source</button><button id="add-installed" type="button" class="secondary">Use installed SignalRGB</button><button id="sources-submit" type="submit" class="primary" disabled>Save sources</button></div><details><summary>Resolved source paths</summary><ul id="sources" class="paths"></ul></details></form>
         </section>
         <section id="page-settings" hidden>
-          <div class="page-header"><div><h1>Settings</h1><p>Choose a playback profile and how SignalRust opens on Windows.</p></div></div>
+          <div class="page-header"><div><h1>Settings</h1><p>Choose how SignalRust opens and runs on Windows.</p></div></div>
           <div class="settings-grid">
-            <section class="settings-card"><h2>Playback profile</h2><label for="profile">Profile</label><select id="profile"></select><p id="config-path" class="path"></p><h3>Resource folders</h3><ul id="sources" class="paths"></ul></section>
             <section class="settings-card"><h2>Windows tray</h2><div id="preferences" hidden><label class="switch"><span>Minimize to tray on close</span><input id="minimize" type="checkbox"></label><label class="switch"><span>Start with Windows in the tray</span><input id="startup" type="checkbox"></label></div><p id="no-preferences" hidden>Open Studio from the Windows tray app to change these settings.</p></section>
           </div>
         </section>

@@ -1,6 +1,6 @@
 use crate::invalid;
 use rustfft::{Fft, FftPlanner, num_complex::Complex32};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ const FFT_SIZE: usize = 2048;
 const BANDS: usize = 200;
 type Stereo = [f32; 2];
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "source", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Config {
     Wav { path: PathBuf },

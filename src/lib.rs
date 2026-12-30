@@ -137,7 +137,7 @@ pub struct CanvasOptions {
     pub frames: Option<u64>,
     pub dry_run: bool,
     pub live_inputs: bool,
-    pub capture_display: Option<usize>,
+    pub capture_display: Option<screen::Display>,
     pub stop_on_stdin_close: bool,
     pub zones: bool,
     pub arduino: bool,
@@ -299,10 +299,20 @@ pub fn drive_canvas(
         ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed))?;
     }
 
+    // Prime the effect before any controller enters direct mode.
+    draw(Duration::ZERO, &mut pixels)?;
+    if STOP.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+
     let mut displays = if layout.panels.is_empty() {
         None
     } else {
-        Some(lcd::Outputs::open(&layout.panels, capture_display)?)
+        Some(lcd::Outputs::open(
+            &layout.panels,
+            capture_display.as_ref(),
+            led_count > 0,
+        )?)
     };
     let mut keyboard = if layout.keyboard {
         let index = if layout.device == Some(Family::Keyboard) {
@@ -319,8 +329,10 @@ pub fn drive_canvas(
         if let Some(controller) = keyboard.as_mut() {
             controller.start()?;
         }
-        play(fps, frames, |_, elapsed| {
-            draw(elapsed, &mut pixels)?;
+        play(fps, frames, |frame, elapsed| {
+            if frame != 0 {
+                draw(elapsed, &mut pixels)?;
+            }
             send(&pixels[..strip_count])?;
             if let Some(controller) = keyboard.as_mut() {
                 controller.render(pixels[strip_count])?;

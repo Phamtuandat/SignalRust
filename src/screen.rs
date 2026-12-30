@@ -27,6 +27,8 @@ pub enum Config {
     Desktop {
         #[serde(default)]
         monitor: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        monitor_id: Option<String>,
         #[serde(default = "default_fps")]
         fps: u32,
     },
@@ -99,18 +101,27 @@ impl ScreenInput {
                     desktop: None,
                 })
             }
-            Config::Desktop { monitor, fps } => {
+            Config::Desktop {
+                monitor,
+                monitor_id,
+                fps,
+            } => {
                 if !(1..=60).contains(fps) {
                     return Err(invalid("screen.fps must be between 1 and 60"));
                 }
-                Self::desktop(frame, *monitor, *fps)
+                Self::desktop(frame, *monitor, monitor_id.as_deref(), *fps)
             }
         }
     }
 
     #[cfg(windows)]
-    fn desktop(frame: Frame, monitor: usize, fps: u32) -> io::Result<Self> {
-        let capture = windows::Capture::open(monitor)?;
+    fn desktop(
+        frame: Frame,
+        monitor: usize,
+        monitor_id: Option<&str>,
+        fps: u32,
+    ) -> io::Result<Self> {
+        let capture = windows::Capture::open(monitor, monitor_id)?;
         Ok(Self {
             frame,
             pending: false,
@@ -119,11 +130,21 @@ impl ScreenInput {
     }
 
     #[cfg(not(windows))]
-    fn desktop(_: Frame, _: usize, _: u32) -> io::Result<Self> {
+    fn desktop(_: Frame, _: usize, _: Option<&str>, _: u32) -> io::Result<Self> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "live desktop capture is available on Windows. Use screen.source = 'image' here.",
         ))
+    }
+
+    pub fn captured_display(&self) -> Option<Display> {
+        #[cfg(windows)]
+        return self
+            .desktop
+            .as_ref()
+            .map(|(capture, _, _)| capture.display.clone());
+        #[cfg(not(windows))]
+        None
     }
 
     pub fn poll(&mut self, time: Duration) -> io::Result<Option<&Frame>> {
@@ -205,7 +226,7 @@ pub fn over_black(color: u8, alpha: u8) -> u8 {
     ((u16::from(color) * u16::from(alpha) + 127) / 255) as u8
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Display {
     pub index: usize,
     pub x: i32,
@@ -215,6 +236,37 @@ pub struct Display {
     pub primary: bool,
     pub id: Option<String>,
     pub name: String,
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn select_display<'a>(
+    displays: &'a [Display],
+    index: usize,
+    id: Option<&str>,
+) -> io::Result<&'a Display> {
+    let Some(id) = id else {
+        return displays.get(index).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("monitor {index} not found. Run signalrust monitors."),
+            )
+        });
+    };
+    let mut found = displays.iter().filter(|display| {
+        display
+            .id
+            .as_ref()
+            .is_some_and(|path| path.eq_ignore_ascii_case(id))
+    });
+    let display = found.next().ok_or_else(|| {
+        invalid("The saved capture display is disconnected. Select it again in Inputs.")
+    })?;
+    if found.next().is_some() {
+        return Err(invalid(
+            "The saved capture display is ambiguous. Use Windows Extend mode and select it again.",
+        ));
+    }
+    Ok(display)
 }
 
 pub fn displays() -> io::Result<Vec<Display>> {
@@ -245,6 +297,29 @@ pub fn list_monitors() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_capture_survives_windows_reordering_and_reports_disconnect() {
+        let display = |index, id: &str| Display {
+            index,
+            id: Some(id.into()),
+            name: String::new(),
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            primary: index == 0,
+        };
+        let reordered = [display(0, "new-primary"), display(1, "previous-primary")];
+        assert_eq!(
+            select_display(&reordered, 0, Some("PREVIOUS-PRIMARY"))
+                .unwrap()
+                .index,
+            1
+        );
+        assert_eq!(select_display(&reordered, 0, None).unwrap().index, 0);
+        assert!(select_display(&reordered, 0, Some("disconnected")).is_err());
+    }
 
     #[test]
     fn produces_row_major_hsl_zones_from_screen_pixels() {

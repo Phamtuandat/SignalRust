@@ -1,4 +1,4 @@
-use super::{Display, HEIGHT, PIXELS, WIDTH};
+use super::{Display, HEIGHT, PIXELS, WIDTH, select_display};
 use std::ffi::c_void;
 use std::io;
 use std::ptr::{null, null_mut};
@@ -20,6 +20,22 @@ struct Monitor {
     bounds: RECT,
     primary: bool,
     device: [u16; 32],
+}
+
+impl Monitor {
+    fn display(&self, index: usize) -> Display {
+        let (id, name) = display_identity(&self.device);
+        Display {
+            index,
+            id,
+            name,
+            x: self.bounds.left,
+            y: self.bounds.top,
+            width: self.bounds.right - self.bounds.left,
+            height: self.bounds.bottom - self.bounds.top,
+            primary: self.primary,
+        }
+    }
 }
 
 pub(crate) struct DpiContext(DPI_AWARENESS_CONTEXT);
@@ -84,19 +100,7 @@ pub fn displays() -> io::Result<Vec<Display>> {
     Ok(enumerate()?
         .into_iter()
         .enumerate()
-        .map(|(index, monitor)| {
-            let (id, name) = display_identity(&monitor.device);
-            Display {
-                index,
-                x: monitor.bounds.left,
-                y: monitor.bounds.top,
-                width: monitor.bounds.right - monitor.bounds.left,
-                height: monitor.bounds.bottom - monitor.bounds.top,
-                primary: monitor.primary,
-                id,
-                name,
-            }
-        })
+        .map(|(index, monitor)| monitor.display(index))
         .collect())
 }
 
@@ -140,6 +144,7 @@ fn from_wide(text: &[u16]) -> String {
 
 pub struct Capture {
     monitor: HMONITOR,
+    pub(super) display: Display,
     source: HDC,
     destination: HDC,
     bitmap: HBITMAP,
@@ -148,19 +153,19 @@ pub struct Capture {
 }
 
 impl Capture {
-    pub fn open(index: usize) -> io::Result<Self> {
-        let monitor = enumerate()?
-            .get(index)
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    format!("monitor {index} not found. Run signalrust monitors."),
-                )
-            })?
-            .id;
+    pub fn open(index: usize, monitor_id: Option<&str>) -> io::Result<Self> {
+        let monitors = enumerate()?;
+        let displays: Vec<_> = monitors
+            .iter()
+            .enumerate()
+            .map(|(index, monitor)| monitor.display(index))
+            .collect();
+        let display = select_display(&displays, index, monitor_id)?.clone();
+        let monitor = monitors[display.index].id;
         let _dpi = DpiContext::enter()?;
         let mut state = Self {
             monitor,
+            display,
             source: null_mut(),
             destination: null_mut(),
             bitmap: null_mut(),

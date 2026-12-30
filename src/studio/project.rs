@@ -1,10 +1,12 @@
 use super::Status;
-use crate::canvas::Canvas;
+use crate::canvas::{Canvas, MappedCanvas};
 use crate::devices::Family;
 use crate::invalid;
 use crate::light_resources::{Library, Script};
+use crate::lighting::Color;
+use crate::resource_commands;
 use crate::resource_config::Config;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -257,13 +259,23 @@ pub fn save_inputs(path: &Path, inputs: Inputs) -> io::Result<()> {
         Some(screen::Config::Image { path }) => {
             doc["screen"] = input_table("image", Some(&path))?;
         }
-        Some(screen::Config::Desktop { monitor, fps }) => {
+        Some(screen::Config::Desktop {
+            monitor,
+            monitor_id,
+            fps,
+        }) => {
             if !(1..=60).contains(&fps) {
                 return Err(invalid("Screen capture rate must be between 1 and 60"));
             }
             let mut table = Table::new();
             table.insert("source", value("desktop"));
             table.insert("monitor", index_item(monitor)?);
+            if let Some(id) = monitor_id {
+                if id.trim().is_empty() || id.len() > 512 {
+                    return Err(invalid("Invalid capture display identifier"));
+                }
+                table.insert("monitor_id", value(id));
+            }
             table.insert("fps", value(i64::from(fps)));
             doc["screen"] = Item::Table(table);
         }
@@ -413,24 +425,100 @@ pub fn preview(path: &Path, draft: Draft) -> io::Result<Vec<u8>> {
     let mut config = Config::read(path)?;
     let script = validate_draft(&config, &draft)?;
     let (screen, audio) = missing_inputs(&config, &script)?;
+    default_inputs(&mut config, screen, audio);
+    config.playback.as_mut().unwrap().fps = draft.fps;
+    resource_commands::render_png(&config, &script, preview_frame(draft.fps))
+}
+
+fn default_inputs(config: &mut Config, screen: bool, audio: bool) {
     if screen {
         config.screen = Some(crate::screen::Config::Desktop {
             monitor: 0,
+            monitor_id: None,
             fps: 20,
         });
     }
     if audio {
         config.audio = Some(crate::audio::Config::Loopback);
     }
-    config.playback.as_mut().unwrap().fps = draft.fps;
-    crate::resource_commands::render_png(&config, &script, 12)
 }
 
-pub fn apply(path: &Path, draft: Draft) -> io::Result<()> {
-    let config = Config::read(path)?;
+fn preview_frame(fps: u32) -> u64 {
+    u64::from((fps * 2 / 5).min(12))
+}
+
+#[derive(Serialize)]
+pub struct LayoutPreview {
+    leds: Vec<Color>,
+    counts: [usize; 3],
+    panels: Vec<Vec<u8>>,
+}
+
+pub fn preview_layout(path: &Path, requested_layout: Canvas) -> io::Result<LayoutPreview> {
+    let layout = requested_layout.map()?;
+    let mut config = Config::read(path)?;
+    let (script, _) = resource_commands::configured_script(&config)?;
+    let (screen, audio) = missing_inputs(&config, &script)?;
+    default_inputs(&mut config, screen, audio);
+    let count = layout.counts.iter().sum::<usize>() + usize::from(layout.keyboard);
+    let mut pixels = vec![
+        [0; 3];
+        count
+            + layout
+                .panels
+                .iter()
+                .map(crate::lcd::Panel::pixels)
+                .sum::<usize>()
+    ];
+    resource_commands::render_samples(
+        &config,
+        &script,
+        preview_frame(config.playback()?.fps),
+        layout.brightness(),
+        layout.output_points(),
+        &mut pixels,
+    )?;
+    let (leds, mut display_pixels) = pixels.split_at(count);
+    let panels = layout
+        .panels
+        .iter()
+        .map(|panel| {
+            let samples;
+            (samples, display_pixels) = display_pixels.split_at(panel.pixels());
+            resource_commands::encode_png(panel.width as u32, panel.height as u32, samples)
+        })
+        .collect::<io::Result<_>>()?;
+    Ok(LayoutPreview {
+        leds: leds.to_vec(),
+        counts: layout.counts,
+        panels,
+    })
+}
+
+pub struct PreparedPlayback {
+    original: String,
+    updated: DocumentMut,
+}
+
+impl PreparedPlayback {
+    pub fn save(self, path: &Path) -> io::Result<()> {
+        if profile_text(path)? != self.original {
+            return Err(invalid(
+                "The profile changed during validation. Review it and save again.",
+            ));
+        }
+        save_config(path, &self.updated)
+    }
+}
+
+pub fn prepare_playback(path: &Path, draft: Draft) -> io::Result<PreparedPlayback> {
+    let original = profile_text(path)?;
+    let mut config = Config::read(path)?;
     let script = validate_draft(&config, &draft)?;
     let (screen, audio) = missing_inputs(&config, &script)?;
-    let mut doc = document(&profile_text(path)?)?;
+    default_inputs(&mut config, screen, audio);
+    config.playback.as_mut().unwrap().fps = draft.fps;
+    let mut doc = document(&original)?;
     for (needed, key, source) in [(screen, "screen", "desktop"), (audio, "audio", "loopback")] {
         if needed {
             let mut input = Table::new();
@@ -441,9 +529,11 @@ pub fn apply(path: &Path, draft: Draft) -> io::Result<()> {
     let playback = playback_table(&mut doc)?;
     playback.insert("effect", value(draft.effect));
     playback.insert("fps", value(i64::from(draft.fps)));
-    if let Some(choice) = draft.layout {
-        select_layout(path, playback, &config.playback()?.layout, &choice)?;
-    }
+    let layout = if let Some(choice) = draft.layout {
+        select_layout(path, playback, &config.playback()?.layout, &choice)?
+    } else {
+        read_canvas(&config.playback()?.layout)?.map()?
+    };
     let mut params = Table::new();
     for (name, parameter) in draft.parameters {
         let item = match parameter {
@@ -470,7 +560,11 @@ pub fn apply(path: &Path, draft: Draft) -> io::Result<()> {
     } else {
         playback.insert("parameters", Item::Table(params));
     }
-    save_config(path, &doc)
+    resource_commands::verify_render(&config, &script, &layout)?;
+    Ok(PreparedPlayback {
+        original,
+        updated: doc,
+    })
 }
 
 fn validate_draft(config: &Config, draft: &Draft) -> io::Result<Script> {
@@ -568,7 +662,7 @@ fn select_layout(
     table: &mut dyn TableLike,
     current: &Path,
     choice: &str,
-) -> io::Result<()> {
+) -> io::Result<MappedCanvas> {
     let layouts = available_layouts(profile)?;
     let next = layouts
         .get(choice)
@@ -589,7 +683,7 @@ fn select_layout(
         table.remove("arduino");
     }
     table.insert("layout", value(choice));
-    Ok(())
+    Ok(next)
 }
 
 fn read_canvas(path: &Path) -> io::Result<Canvas> {

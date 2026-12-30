@@ -21,9 +21,11 @@ Studio uses `config.toml` next to the Windows executable by default. To select a
 2. Drag each LCD region or enter its exact X, Y, width, and height. Use the corner handle to resize, arrow keys to nudge, Shift with an arrow key to move five units, and **Xếp theo Windows** to position desktop displays from their Windows arrangement. You can lock proportions, rotate the LCD content, and set the canvas size. Hold Shift and drag a strip point to move the entire LED strip.
 3. Save the layout, then choose **Apply & play** or **Play profile**. Each LCD shows the region under its rectangle, while LEDs sample from the same effect frame. **Stop lighting** ends playback. You can also press **Esc** when using a fullscreen desktop LCD output.
 
-Fullscreen desktop output uses the connected monitor identity saved in the layout. The main screen requires **Cho phép phủ màn chính** on its LCD region. When running Screen Ambience, choose a different display for capture and LCD output to avoid feedback.
+The saved-effect preview in the layout editor uses the current draft geometry, including LCD rotation and the shared brightness setting. Studio checks the effect on sample frames before saving a playback profile.
 
-USB output supports the Turing Smart Screen 3.5-inch Rev A with serial identity `USB35INCHIPSV2`. Close the vendor app so SignalRust can open the serial port. The USB panel shows the most recent frame its connection can deliver and retains its last image when playback stops. Other USB LCD models need a matching driver. [Turing Rev A protocol](https://github.com/slipalison/bezel/blob/main/docs/reverse-engineering/protocol-turing-rev-a.md)
+Fullscreen desktop output uses the connected monitor identity saved in the layout. The main screen requires **Cho phép phủ màn chính** on its LCD region. When running Screen Ambience, choose a different capture display to avoid feedback. In **Inputs**, select the capture display from **Find displays** to keep that binding when Windows reorders the monitors.
+
+USB output supports the Turing Smart Screen 3.5-inch Rev A with serial identity `USB35INCHIPSV2`. Close the vendor app so SignalRust can open the serial port. The USB panel shows the most recent frame its connection can deliver and retains its last image when playback stops. If the USB panel fails while other outputs are available, Studio reports it and the other outputs continue. Other USB LCD models need a matching driver. [Turing Rev A protocol](https://github.com/slipalison/bezel/blob/main/docs/reverse-engineering/protocol-turing-rev-a.md)
 
 ### Windows tray settings
 

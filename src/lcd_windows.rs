@@ -1,5 +1,5 @@
 use super::turing::UsbOutput;
-use super::{Panel, Target};
+use super::{Panel, Target, WARNING_PREFIX};
 use crate::lighting::Color;
 use crate::screen::{self, Display, DpiContext};
 use crate::{STOP, invalid};
@@ -35,6 +35,7 @@ pub(super) struct Window {
 pub(super) enum Output {
     Desktop(Window),
     Usb(UsbOutput),
+    Inactive(usize),
 }
 
 impl Output {
@@ -42,18 +43,35 @@ impl Output {
         match self {
             Self::Desktop(window) => window.pixels(),
             Self::Usb(output) => output.pixels(),
+            Self::Inactive(pixels) => *pixels,
         }
     }
 
-    pub(super) fn present(&mut self, colors: &[Color]) -> io::Result<bool> {
+    pub(super) fn present(&mut self, colors: &[Color], has_fallback: bool) -> io::Result<bool> {
         match self {
             Self::Desktop(window) => window.present(colors).map(|()| true),
-            Self::Usb(output) => output.present(colors),
+            Self::Usb(output) => match output.present(colors) {
+                Err(error) if has_fallback => {
+                    *self = inactive_usb(colors.len(), error);
+                    Ok(true)
+                }
+                result => result,
+            },
+            Self::Inactive(_) => Ok(true),
         }
     }
 }
 
-pub(super) fn open(panels: &[Panel], capture_index: Option<usize>) -> io::Result<Vec<Output>> {
+fn inactive_usb(pixels: usize, error: io::Error) -> Output {
+    eprintln!("{WARNING_PREFIX}Turing USB LCD skipped. {error}");
+    Output::Inactive(pixels)
+}
+
+pub(super) fn open(
+    panels: &[Panel],
+    capture: Option<&Display>,
+    has_fallback: bool,
+) -> io::Result<Vec<Output>> {
     let _dpi = DpiContext::enter()?;
     let displays = screen::displays()?;
     let instance = unsafe { GetModuleHandleW(null()) };
@@ -72,7 +90,12 @@ pub(super) fn open(panels: &[Panel], capture_index: Option<usize>) -> io::Result
     panels.iter().map(|panel| {
         let (id, allow_primary) = match &panel.placement.target {
             Target::Desktop { id, allow_primary } => (id, allow_primary),
-            Target::Turing35 { id } => return UsbOutput::open(panel,id).map(Output::Usb),
+            Target::Turing35 { id } => {
+                return match UsbOutput::open(panel,id) {
+                    Err(error) if has_fallback => Ok(inactive_usb(panel.pixels(), error)),
+                    result => result.map(Output::Usb),
+                };
+            }
         };
         let mut matches = displays.iter().filter(|display| {
             display.id.as_ref().is_some_and(|path| path.eq_ignore_ascii_case(id))
@@ -86,7 +109,10 @@ pub(super) fn open(panels: &[Panel], capture_index: Option<usize>) -> io::Result
         if display.primary && !allow_primary {
             return Err(invalid("Enable primary-display output for this target in Layout."));
         }
-        if capture_index == Some(display.index) {
+        if capture.is_some_and(|source| match (&source.id,&display.id) {
+            (Some(source),Some(output)) => source.eq_ignore_ascii_case(output),
+            _ => source.index == display.index,
+        }) {
             return Err(invalid("The same display is set as screen capture input and LCD output. Choose a different input display."));
         }
         Window::open(panel, display, instance).map(Output::Desktop)

@@ -242,6 +242,11 @@ impl MappedCanvas {
         self.coordinates.iter().copied()
     }
 
+    pub fn output_points(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
+        self.coordinates()
+            .chain(self.panels.iter().flat_map(|panel| panel.points(self.size)))
+    }
+
     pub fn brightness(&self) -> u16 {
         self.brightness
     }

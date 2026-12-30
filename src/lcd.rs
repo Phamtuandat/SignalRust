@@ -12,6 +12,7 @@ mod turing;
 mod windows;
 
 pub const MAX_DISPLAYS: usize = 8;
+pub(crate) const WARNING_PREFIX: &str = "LCD warning: ";
 const TURING35_ID: &str = "USB35INCHIPSV2";
 const SAMPLE_EDGE: usize = 160;
 
@@ -171,17 +172,30 @@ pub fn inventory() -> io::Result<Vec<Device>> {
 pub struct Outputs {
     #[cfg(windows)]
     displays: Vec<windows::Output>,
+    #[cfg(windows)]
+    has_fallback: bool,
 }
 
 impl Outputs {
-    pub fn open(panels: &[Panel], capture_index: Option<usize>) -> io::Result<Self> {
+    pub fn open(
+        panels: &[Panel],
+        capture: Option<&crate::screen::Display>,
+        led_outputs: bool,
+    ) -> io::Result<Self> {
         #[cfg(windows)]
-        return Ok(Self {
-            displays: windows::open(panels, capture_index)?,
-        });
+        {
+            let has_fallback = led_outputs
+                || panels
+                    .iter()
+                    .any(|panel| matches!(panel.placement.target, Target::Desktop { .. }));
+            Ok(Self {
+                displays: windows::open(panels, capture, has_fallback)?,
+                has_fallback,
+            })
+        }
         #[cfg(not(windows))]
         {
-            let _ = (panels, capture_index);
+            let _ = (panels, capture, led_outputs);
             Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "physical LCD output is currently available on Windows",
@@ -201,7 +215,7 @@ impl Outputs {
             for display in &mut self.displays {
                 let part;
                 (part, colors) = colors.split_at(display.pixels());
-                ready &= display.present(part)?;
+                ready &= display.present(part, self.has_fallback)?;
             }
             Ok(ready)
         }

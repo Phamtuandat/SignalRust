@@ -8,9 +8,9 @@ use std::error::Error;
 use std::io::{self, Read};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
@@ -19,6 +19,7 @@ pub struct Status {
     pub config: PathBuf,
     pub playback: &'static str,
     pub message: String,
+    pub warning: Option<String>,
     pub preferences: Option<Preferences>,
 }
 
@@ -62,23 +63,31 @@ impl Studio {
         let stopped = Arc::new(AtomicBool::new(false));
         let running = Arc::clone(&stopped);
         let opened = Arc::new(AtomicUsize::new(0));
-        let page_requests = Arc::clone(&opened);
+        let project = Arc::new(Controller {
+            directory,
+            authority,
+            token,
+            commands,
+            opened: Arc::clone(&opened),
+            writes: Mutex::new(()),
+        });
+        let previews = worker(&project, "signalrust-preview")?;
+        let validations = worker(&project, "signalrust-validation")?;
         std::thread::Builder::new()
             .name("signalrust-studio".into())
             .spawn(move || {
-                let project = Controller {
-                    directory,
-                    authority,
-                    token,
-                    commands,
-                    opened: page_requests,
-                };
                 while !running.load(Ordering::Relaxed) {
                     match server.recv_timeout(Duration::from_millis(250)) {
-                        Ok(Some(mut request)) => {
-                            let result = project.handle(&mut request);
-                            let _ = request.respond(result);
-                        }
+                        Ok(Some(mut request)) => match (request.method(), request.url()) {
+                            (Method::Post, "/api/preview" | "/api/layout-preview") => {
+                                enqueue(&previews, request)
+                            }
+                            (Method::Post, "/api/playback") => enqueue(&validations, request),
+                            _ => {
+                                let result = project.handle(&mut request);
+                                let _ = request.respond(result);
+                            }
+                        },
                         Ok(None) => (),
                         Err(_) => break,
                     }
@@ -109,12 +118,35 @@ impl Drop for Studio {
     }
 }
 
+fn worker(project: &Arc<Controller>, name: &str) -> io::Result<SyncSender<Request>> {
+    let (queue, receiver) = mpsc::sync_channel::<Request>(1);
+    let project = Arc::clone(project);
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            while let Ok(mut request) = receiver.recv() {
+                let reply = project.handle(&mut request);
+                let _ = request.respond(reply);
+            }
+        })?;
+    Ok(queue)
+}
+
+fn enqueue(queue: &SyncSender<Request>, request: Request) {
+    if let Err(mpsc::TrySendError::Full(request) | mpsc::TrySendError::Disconnected(request)) =
+        queue.try_send(request)
+    {
+        let _ = request.respond(error(503, "The renderer is busy. Try again in a moment."));
+    }
+}
+
 struct Controller {
     directory: PathBuf,
     authority: String,
     token: String,
     commands: SyncSender<Message>,
     opened: Arc<AtomicUsize>,
+    writes: Mutex<()>,
 }
 
 type Reply = Response<std::io::Cursor<Vec<u8>>>;
@@ -200,6 +232,10 @@ impl Controller {
             }
             (Method::Post, "/api/layout") => {
                 let draft = body(request)?;
+                let _write = self
+                    .writes
+                    .lock()
+                    .map_err(|_| io::Error::other("Profile write lock unavailable"))?;
                 let path = self.command(Command::Status)?.config;
                 project::save_layout(&path, draft)?;
                 json_response(json!({ "saved": true }))
@@ -213,12 +249,31 @@ impl Controller {
                 let path = self.command(Command::Status)?.config;
                 Ok(data(200, "image/png", project::preview(&path, draft)?))
             }
-            (Method::Post, "/api/playback") => self.edit(request, project::apply),
+            (Method::Post, "/api/layout-preview") => {
+                let edit: ProfileEdit<crate::canvas::Canvas> = body(request)?;
+                self.require_active(&edit.config)?;
+                json_response(project::preview_layout(&edit.config, edit.value)?)
+            }
+            (Method::Post, "/api/playback") => {
+                let edit: ProfileEdit<project::Draft> = body(request)?;
+                self.require_active(&edit.config)?;
+                let prepared = project::prepare_playback(&edit.config, edit.value)?;
+                let _write = self
+                    .writes
+                    .lock()
+                    .map_err(|_| io::Error::other("Profile write lock unavailable"))?;
+                self.require_active(&edit.config)?;
+                json_response(prepared.save(&edit.config)?)
+            }
             (Method::Post, "/api/start") => json_response(self.command(Command::Play)?),
             (Method::Post, "/api/stop") => json_response(self.command(Command::Stop)?),
             (Method::Post, "/api/profile") => {
                 let name: String = body(request)?;
                 let path = project::profile(&self.directory, &name)?;
+                let _write = self
+                    .writes
+                    .lock()
+                    .map_err(|_| io::Error::other("Profile write lock unavailable"))?;
                 json_response(self.command(Command::Profile(path))?)
             }
             (Method::Get, "/api/profile-export") => json_response(project::export_profile(
@@ -243,13 +298,21 @@ impl Controller {
         save: impl FnOnce(&Path, T) -> io::Result<R>,
     ) -> io::Result<Reply> {
         let edit: ProfileEdit<T> = body(request)?;
-        let path = self.command(Command::Status)?.config;
-        if path != edit.config {
+        let _write = self
+            .writes
+            .lock()
+            .map_err(|_| io::Error::other("Profile write lock unavailable"))?;
+        self.require_active(&edit.config)?;
+        json_response(save(&edit.config, edit.value)?)
+    }
+
+    fn require_active(&self, path: &Path) -> io::Result<()> {
+        if self.command(Command::Status)?.config != path {
             return Err(invalid(
                 "The active profile changed. Reload Studio before saving.",
             ));
         }
-        json_response(save(&path, edit.value)?)
+        Ok(())
     }
 
     fn command(&self, command: Command) -> io::Result<Status> {
@@ -334,6 +397,7 @@ pub(crate) fn standalone(mut args: impl Iterator<Item = String>) -> Result<(), B
         config,
         playback: "stopped",
         message: String::new(),
+        warning: None,
         preferences: None,
     };
     let executable = std::env::current_exe()?;
@@ -409,6 +473,7 @@ pub(crate) fn standalone(mut args: impl Iterator<Item = String>) -> Result<(), B
                     Ok(())
                 }
             };
+            status.warning = player.as_ref().and_then(playback::Playback::warning);
             let _ = request.reply.send(outcome.map(|()| status.clone()));
         }
     }

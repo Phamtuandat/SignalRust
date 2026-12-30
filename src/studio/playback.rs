@@ -103,6 +103,15 @@ impl Playback {
         self.ready
     }
 
+    pub fn warning(&self) -> Option<String> {
+        let log = read_log(&self.log);
+        let text = String::from_utf8_lossy(&log);
+        text.lines()
+            .filter_map(|line| line.strip_prefix(crate::lcd::WARNING_PREFIX))
+            .next_back()
+            .map(|line| line.chars().take(240).collect())
+    }
+
     pub fn completed(&mut self) -> io::Result<Option<String>> {
         let Some(status) = self.child.try_wait()? else {
             return Ok(None);

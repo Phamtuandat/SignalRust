@@ -11,6 +11,8 @@ const model = { profiles: [], status: null, config: '', configuration: null, pro
 const layoutNames = { 'layouts/cmk75.json': 'CMK75 only', 'layouts/msi-b760m.json': 'MSI motherboard only', 'layouts/msi-cmk75.json': 'MSI motherboard + CMK75' };
 let pendingOutput = '';
 let projectRequest = 0;
+let captureMonitorId = null;
+let playIntent = 0;
 
 async function api(path, value) {
   const headers = { 'X-SignalRust-Token': token };
@@ -57,7 +59,7 @@ function updateStatus(status) {
   byId('stop').disabled = state !== 'playing' && state !== 'starting';
   byId('test-output').disabled = state !== 'stopped' || !model.project?.selectedLayout?.device;
   if (pendingOutput && state === 'playing') {
-    notice(`Lighting active on ${pendingOutput}.`);
+    notice(status.warning || `Lighting active on ${pendingOutput}.`);
     pendingOutput = '';
   } else if (pendingOutput && state === 'stopped' && status.message) {
     notice(status.message);
@@ -163,6 +165,8 @@ function loadConfiguration() {
   byId('screen-source').value = configuration?.screen?.source || '';
   byId('audio-source').value = configuration?.audio?.source || '';
   byId('monitor-index').value = configuration?.screen?.monitor ?? 0;
+  captureMonitorId = configuration?.screen?.monitor_id || null;
+  showCaptureBinding();
   byId('screen-fps').value = configuration?.screen?.fps ?? 20;
   byId('screen-path').value = configuration?.screen?.path || '';
   byId('audio-path').value = configuration?.audio?.path || '';
@@ -316,10 +320,13 @@ async function renderPreview() {
 }
 
 async function save(play) {
+  const intent = play ? ++playIntent : null;
+  const config = model.config;
   const value = draft();
   const selected = byId('layout-choice').selectedOptions[0];
   const output = value.layout ? selected.textContent : activeLayoutName(model.project.selectedLayout);
   await edit('playback', value);
+  if (config !== model.config) return;
   model.project.effect = value.effect;
   model.project.fps = value.fps;
   model.project.parameters = { ...value.parameters };
@@ -333,7 +340,7 @@ async function save(play) {
     model.layout = null;
     loadConfiguration();
   }
-  if (!play) {
+  if (!play || intent !== playIntent) {
     notice('Playback settings saved.');
     return;
   }
@@ -341,9 +348,11 @@ async function save(play) {
 }
 
 async function start(output) {
+  const intent = ++playIntent;
   notice(`Starting lighting for ${output}…`);
   try {
     const status = await api('start', {});
+    if (intent !== playIntent) return;
     pendingOutput = output;
     updateStatus(status);
   } catch (error) {
@@ -425,14 +434,31 @@ function updateInputFields() {
 
 async function scanDisplays() {
   const displays = await api('displays');
+  const saved = captureMonitorId && displays.find(display => display.id?.toLowerCase() === captureMonitorId.toLowerCase());
+  if (saved) {
+    byId('monitor-index').value = saved.index;
+    showCaptureBinding(saved.name);
+  } else if (captureMonitorId) {
+    byId('monitor-binding').textContent = 'Saved display is disconnected. Choose a connected display to change the source.';
+  }
   const buttons = displays.map(display => {
-    const label = `Display ${display.index} · ${display.width} × ${display.height} at ${display.x}, ${display.y}${display.primary ? ' · Primary' : ''}`;
+    const label = `Display ${display.index} · ${display.name} · ${display.width} × ${display.height}${display.primary ? ' · Primary' : ''}`;
     const button = node('button', 'secondary', label);
     button.type = 'button';
-    button.onclick = () => { byId('monitor-index').value = display.index; };
+    button.onclick = () => {
+      captureMonitorId = display.id || null;
+      byId('monitor-index').value = display.index;
+      showCaptureBinding(display.name);
+    };
     return button;
   });
   byId('display-list').replaceChildren(...(buttons.length ? buttons : [node('p', '', 'No displays detected.')]));
+}
+
+function showCaptureBinding(name) {
+  byId('monitor-binding').textContent = captureMonitorId
+    ? name ? `Pinned to ${name}.` : 'Pinned to the saved display.'
+    : 'Find displays to pin capture to a display even if Windows changes its order.';
 }
 
 function download(url, name) {
@@ -489,13 +515,13 @@ window.addEventListener('message', async (event) => {
   if (event.data?.type === 'signalrust-editor-size' && Number.isFinite(event.data.height)) {
     editor.style.height = `${Math.max(735, Math.min(2400,event.data.height))}px`;
   }
-  if (event.data?.type === 'signalrust-preview-layout-effect' && model.project) {
+  if (event.data?.type === 'signalrust-preview-layout-effect') {
+    const { layout, generation } = event.data;
     try {
-      const { effect, fps, parameters } = model.project;
-      const image = await api('preview', { effect, fps, parameters });
-      editor.contentWindow.postMessage({type:'signalrust-layout-preview', image},location.origin);
+      const frame = await edit('layout-preview', layout);
+      editor.contentWindow.postMessage({type:'signalrust-layout-preview', generation, frame},location.origin);
     } catch (error) {
-      editor.contentWindow.postMessage({type:'signalrust-layout-result', message:error.message},location.origin);
+      editor.contentWindow.postMessage({type:'signalrust-layout-preview', generation, error:error.message},location.origin);
     }
   }
   if (event.data?.type === 'signalrust-save-layout' && model.layout) {
@@ -555,7 +581,11 @@ byId('reset-parameters').onclick = () => {
 byId('save').onclick = run(() => save(false));
 byId('apply').onclick = run(() => save(true));
 byId('start').onclick = run(() => start(activeLayoutName(model.project.selectedLayout)));
-byId('stop').onclick = run(async () => { pendingOutput = ''; updateStatus(await api('stop', {})); });
+byId('stop').onclick = run(async () => {
+  playIntent++;
+  pendingOutput = '';
+  updateStatus(await api('stop', {}));
+});
 byId('reload-layout').onclick = run(loadLayout);
 byId('scan-devices').onclick = run(scan);
 byId('reload-diagnostics').onclick = run(loadDiagnostics);
@@ -621,9 +651,10 @@ byId('create-layout').onsubmit = submit(async () => {
 });
 for (const id of ['screen-source', 'audio-source']) byId(id).onchange = updateInputFields;
 byId('scan-displays').onclick = run(scanDisplays);
+byId('monitor-index').oninput = () => { captureMonitorId = null; showCaptureBinding(); };
 byId('save-inputs').onsubmit = submit(async () => {
   const screen = {
-    desktop: { source: 'desktop', monitor: Number(byId('monitor-index').value), fps: Number(byId('screen-fps').value) },
+    desktop: { source: 'desktop', monitor: Number(byId('monitor-index').value), monitor_id: captureMonitorId, fps: Number(byId('screen-fps').value) },
     image: { source: 'image', path: byId('screen-path').value }
   }[byId('screen-source').value] || null;
   const audio = {
@@ -658,6 +689,7 @@ setInterval(async () => {
     const status = await api('status');
     updateStatus(status);
     if (previous?.config && previous.config !== status.config) await loadProject();
+    else if (previous?.warning !== status.warning && status.warning) notice(status.warning);
     else if (previous?.message !== status.message && status.message && status.playback === 'stopped') {
       notice(status.message);
       if (!byId('page-devices').hidden) await loadDiagnostics().catch(() => {});

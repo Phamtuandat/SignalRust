@@ -1,5 +1,5 @@
 use crate::audio::AudioInput;
-use crate::canvas::Canvas;
+use crate::canvas::{Canvas, MappedCanvas};
 use crate::light_resources::{Library, Script};
 use crate::lighting::Color;
 use crate::lightscript::{Inputs, Lightscript};
@@ -86,16 +86,12 @@ pub fn play(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
     let playback = config.playback()?;
     let layout = Canvas::read(&playback.layout)?.map()?;
     let (script, source) = configured_script(&config)?;
-    let mut effect = Lightscript::new(
-        &script,
-        layout.coordinates().chain(
-            layout
-                .panels
-                .iter()
-                .flat_map(|panel| panel.points(layout.size)),
-        ),
-        configured_inputs(&config, &script)?,
-    )?;
+    let inputs = configured_inputs(&config, &script)?;
+    let capture_display = inputs
+        .screen
+        .as_ref()
+        .and_then(ScreenInput::captured_display);
+    let mut effect = Lightscript::new(&script, layout.output_points(), inputs)?;
     println!("{} · {}", script.title, source.display());
     let options = CanvasOptions {
         selected: playback.device.filter(|_| layout.device.is_some()),
@@ -104,12 +100,7 @@ pub fn play(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         frames,
         dry_run,
         live_inputs: uses_live_inputs(&config, &script),
-        capture_display: match &config.screen {
-            Some(crate::screen::Config::Desktop { monitor, .. }) if script.needs_screen => {
-                Some(*monitor)
-            }
-            _ => None,
-        },
+        capture_display,
         stop_on_stdin_close,
         zones: playback.zones && layout.device.is_some(),
         arduino: playback.arduino && layout.device.is_some(),
@@ -158,21 +149,61 @@ pub(crate) fn render_png(config: &Config, script: &Script, frame: u64) -> io::Re
             ]
         })
     });
-    let mut effect = Lightscript::new(script, points, configured_inputs(config, script)?)?;
     let mut pixels: Vec<Color> = vec![[0; 3]; (width * height) as usize];
+    render_samples(config, script, frame, 100, points, &mut pixels)?;
+    encode_png(width, height, &pixels)
+}
+
+pub(crate) fn render_samples(
+    config: &Config,
+    script: &Script,
+    frame: u64,
+    brightness: u16,
+    points: impl IntoIterator<Item = [f64; 2]>,
+    pixels: &mut [Color],
+) -> io::Result<()> {
+    let mut effect = Lightscript::new(script, points, configured_inputs(config, script)?)?;
     let fps = config.playback()?.fps;
     if uses_live_inputs(config, script) {
         let count = frame
             .checked_add(1)
             .ok_or_else(|| invalid("frame number is too large"))?;
         timed_frames(fps, Some(count), |_, elapsed| {
-            effect.draw(elapsed, 100, &mut pixels)
+            effect.draw(elapsed, brightness, pixels)
         })?;
     } else {
         for index in 0..=frame {
-            effect.draw(frame_time(index, fps), 100, &mut pixels)?;
+            effect.draw(frame_time(index, fps), brightness, pixels)?;
         }
     }
+    Ok(())
+}
+
+pub(crate) fn verify_render(
+    config: &Config,
+    script: &Script,
+    layout: &MappedCanvas,
+) -> io::Result<()> {
+    let inputs = configured_inputs(config, script)?;
+    if let Some(source) = inputs.screen.as_ref().and_then(ScreenInput::captured_display)
+        && let Some(id) = source.id
+        && layout.panels.iter().any(|panel| matches!(
+            &panel.placement.target, crate::lcd::Target::Desktop { id: output, .. } if id.eq_ignore_ascii_case(output)
+        ))
+    {
+        return Err(invalid("The same display is set as screen capture input and LCD output. Choose a different input display."));
+    }
+    let points = (0..9).flat_map(|y| (0..16).map(move |x| [x as f64 / 15.0, y as f64 / 8.0]));
+    let mut pixels = [[0; 3]; 16 * 9];
+    let mut effect = Lightscript::new(script, points, inputs)?;
+    let fps = config.playback()?.fps;
+    for frame in [0, 1, u64::from(fps).max(2)] {
+        effect.draw(frame_time(frame, fps), 100, &mut pixels)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn encode_png(width: u32, height: u32, pixels: &[Color]) -> io::Result<Vec<u8>> {
     let mut image = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut image, width, height);
@@ -215,7 +246,7 @@ fn configured_inputs(config: &Config, script: &Script) -> io::Result<Inputs> {
     Ok(Inputs { screen, audio })
 }
 
-fn configured_script(config: &Config) -> io::Result<(Script, PathBuf)> {
+pub(crate) fn configured_script(config: &Config) -> io::Result<(Script, PathBuf)> {
     let playback = config.playback()?;
     let mut library = Library::open(&config.signalrgb.sources)?;
     let (html, source) = library.load(&playback.effect)?;

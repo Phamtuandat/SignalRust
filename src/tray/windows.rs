@@ -395,6 +395,7 @@ impl App {
                 None => "stopped",
             },
             message: self.playback_message.clone(),
+            warning: self.playback.as_ref().and_then(Playback::warning),
             preferences: Some(Preferences {
                 minimize_on_close: self.settings.minimize_on_close,
                 start_with_windows: self.settings.start_with_windows,

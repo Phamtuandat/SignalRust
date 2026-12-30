@@ -75,7 +75,7 @@
           <form id="save-inputs">
             <div class="settings-grid workspace-section">
               <section class="settings-card"><h2>Screen</h2><label for="screen-source">Source</label><select id="screen-source"><option value="">Profile default</option><option value="desktop">Windows desktop</option><option value="image">PNG image</option></select>
-                <div class="fields" id="screen-desktop" hidden><label for="monitor-index">Monitor index</label><input id="monitor-index" type="number" min="0" step="1" value="0"><label for="screen-fps">Capture rate (FPS)</label><input id="screen-fps" type="number" min="1" max="60" value="20"><button id="scan-displays" type="button" class="secondary">Find displays</button><div id="display-list" class="display-list"></div></div>
+                <div class="fields" id="screen-desktop" hidden><label for="monitor-index">Monitor index</label><input id="monitor-index" type="number" min="0" step="1" value="0"><p id="monitor-binding"></p><label for="screen-fps">Capture rate (FPS)</label><input id="screen-fps" type="number" min="1" max="60" value="20"><button id="scan-displays" type="button" class="secondary">Find displays</button><div id="display-list" class="display-list"></div></div>
                 <div class="fields" id="screen-image" hidden><label for="screen-path">PNG file path</label><input id="screen-path" type="text" placeholder="captures/screen.png"></div>
               </section>
               <section class="settings-card"><h2>Audio</h2><label for="audio-source">Source</label><select id="audio-source"><option value="">Profile default</option><option value="loopback">Windows system audio</option><option value="wav">WAV file</option></select>

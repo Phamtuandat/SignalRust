@@ -110,6 +110,8 @@
   let boardSelected = false;
   let sampled = [];
   let lcdSelected = -1, displays = [], effectPreview = null;
+  let previewGeneration = 0, previewPending = false;
+  const aspectLocks = new WeakMap();
   const rectFields = ['lcd-x','lcd-y','lcd-width','lcd-height'];
   const geometry = () => layout.displays[lcdSelected];
   const grid = n => byId('snap-grid').checked ? Math.round(n / 5) * 5 : n;
@@ -124,6 +126,7 @@
   for (const button of document.querySelectorAll('[data-editor-tool]')) button.onclick = () => showTool(button.dataset.editorTool);
 
   function configure(next) {
+    invalidatePreview();
     layout = next;
     [width, height] = layout.size;
     msi = layout.device === 'msi';
@@ -254,6 +257,7 @@
       rectFields.forEach((id,i) => byId(id).value = panel.rect[i]);
       byId('lcd-rotation').value = panel.rotation || 0;
       byId('lcd-primary').checked = panel.target.allow_primary || false;
+      byId('lcd-aspect').checked = aspectLocks.has(panel);
       byId('lcd-primary-control').hidden = panel.target.kind !== 'desktop';
       const connected = displays.find(display => sameId(display.id,panel.target.id));
       byId('lcd-binding').textContent = connected ? `${connected.width} × ${connected.height} px · Đã nhận diện` : 'Màn đã lưu trong layout · Chưa nhận diện';
@@ -266,14 +270,23 @@
   }
 
   function updateSize(panel, w, h, fromWidth) {
-    const [x,y,oldW,oldH] = panel.rect;
-    if (byId('lcd-aspect').checked) {
+    const [x,y] = panel.rect;
+    const locked = aspectLocks.get(panel);
+    if (locked) {
+      const [oldW,oldH] = locked;
       const scale = Math.min(fromWidth ? w/oldW : h/oldH, (width-x)/oldW, (height-y)/oldH);
       w = oldW*scale;
       h = oldH*scale;
     }
     panel.rect = [x,y,clamp(w,2,width-x),clamp(h,2,height-y)];
   }
+
+  byId('lcd-aspect').onchange = event => {
+    const panel = geometry();
+    if (!panel) return;
+    if (event.target.checked) aspectLocks.set(panel,panel.rect.slice(2));
+    else aspectLocks.delete(panel);
+  };
 
   byId('display-choice').onchange = syncLcdFields;
   byId('scan-displays').onclick = () => window.parent.postMessage({ type:'signalrust-scan-displays' }, location.origin);
@@ -315,6 +328,7 @@
     for (const {panel,display} of bound) {
       const px = x+(display.x-left)*scale, py = y+(display.y-top)*scale;
       panel.rect = fitRect(px,py,Math.round(px+display.width*scale)-Math.round(px),Math.round(py+display.height*scale)-Math.round(py));
+      if (aspectLocks.has(panel)) aspectLocks.set(panel,panel.rect.slice(2));
     }
     syncLcdFields();
   };
@@ -352,16 +366,27 @@
     const next = layout.size.slice();
     next[axis] = clamp(field.valueAsNumber,2,4096);
     if (layout.keyboard && Math.max(...next) < 8) next[axis] = 8;
+    const scale = next.map((n,i) => n/layout.size[i]);
+    const rectangles = layout.displays.map(({rect:[x,y,w,h]}) => {
+      const left = Math.round(x*scale[0]), top = Math.round(y*scale[1]);
+      return [left,top,Math.round((x+w)*scale[0])-left,Math.round((y+h)*scale[1])-top];
+    });
+    if (rectangles.some(([, ,w,h]) => w < 2 || h < 2)) {
+      field.value = layout.size[axis];
+      byId('status').textContent = 'Canvas quá nhỏ để giữ các vùng LCD hiện tại.';
+      return;
+    }
     const point = xy => xy.map((n,i) => clamp(n*(next[i]-1)/(layout.size[i]-1),0,next[i]-1));
     for (const zone of layout.zones) zone.path = zone.path.map(point);
     if (layout.keyboard) {
       layout.keyboard.center = point(layout.keyboard.center);
       layout.keyboard.width = clamp(layout.keyboard.width*Math.max(...next)/Math.max(...layout.size),8,Math.max(...next));
     }
-    const scale = next.map((n,i) => n/layout.size[i]);
     layout.size = next;
-    [width,height] = next;
-    for (const panel of layout.displays) panel.rect = fitRect(...panel.rect.map((n,i) => n*scale[i%2]));
+    layout.displays.forEach((panel,i) => {
+      panel.rect = rectangles[i];
+      if (aspectLocks.has(panel)) aspectLocks.set(panel,panel.rect.slice(2));
+    });
     configure(layout);
   });
 
@@ -411,7 +436,22 @@
     const hue = (Math.floor(560*x/(width-1) + 208*y/(height-1)) + Math.floor(phase)) % 768;
     const ramp = hue % 256;
     const rgb = solid ?? (hue < 256 ? [255-ramp,ramp,0] : hue < 512 ? [0,255-ramp,ramp] : [ramp,0,255-ramp]);
-    return `rgb(${rgb.map(channel => Math.floor(channel*layout.brightness/100)).join(' ')})`;
+    return cssColor(rgb.map(channel => Math.floor(channel*layout.brightness/100)));
+  }
+
+  function cssColor(rgb) {
+    return `rgb(${rgb.join(' ')})`;
+  }
+
+  function invalidatePreview() {
+    if (!effectPreview && !previewPending) return;
+    for (const bitmap of effectPreview?.panels || []) bitmap.close();
+    previewGeneration++;
+    previewPending = false;
+    effectPreview = null;
+    playing = !solid;
+    byId('animation').textContent = playing ? 'Tạm dừng' : 'Phát';
+    byId('status').textContent = '';
   }
 
   function syncKeyboard() {
@@ -445,7 +485,7 @@
     const [halfWidth,halfHeight] = boardHalf(board);
     const [centerX,centerY] = board.center;
     // The HID backend controls one zone. Every illustrated key shares that sample.
-    const backlight = color(centerX,centerY);
+    const backlight = effectPreview ? cssColor(effectPreview.leds.at(-1)) : color(centerX,centerY);
     ctx.save();
     ctx.scale(sx,sy);
     ctx.translate(centerX+.5,centerY+.5);
@@ -503,13 +543,14 @@
     for (let y = gy; y < h && gy >= 3; y += gy) { ctx.moveTo(0,y); ctx.lineTo(w,y); }
     ctx.stroke();
     paintDisplays(sx,sy,scale);
-    layout.zones.forEach(({path}, index) => {
+    layout.zones.forEach(({path,port}, index) => {
       ctx.beginPath();
       path.forEach(([x,y], i) => { if (i) ctx.lineTo((x+.5)*sx,(y+.5)*sy); else ctx.moveTo((x+.5)*sx,(y+.5)*sy); });
       ctx.strokeStyle = index === selected ? '#82a8a8' : '#49616b'; ctx.stroke();
-      for (const [x,y] of sampled[index]) {
+      const offset = effectPreview?.counts.slice(0,ports.indexOf(port)).reduce((sum,count) => sum+count,0);
+      for (const [led,[x,y]] of sampled[index].entries()) {
         ctx.beginPath(); ctx.arc((x+.5)*sx,(y+.5)*sy,3*scale,0,2*Math.PI);
-        ctx.fillStyle = color(x,y); ctx.fill();
+        ctx.fillStyle = effectPreview ? cssColor(effectPreview.leds[offset+led]) : color(x,y); ctx.fill();
       }
       if (index === selected && !boardSelected) path.forEach(([x,y], i) => {
         ctx.beginPath(); ctx.arc((x+.5)*sx,(y+.5)*sy,7*scale,0,2*Math.PI);
@@ -522,15 +563,18 @@
 
   function paintDisplays(sx,sy,scale) {
     if (!layout.displays.length || !sx || !sy) return;
-    const ax = 560/((width-1)*sx), ay = 208/((height-1)*sy);
-    const distance = ax*ax+ay*ay;
-    const gradient = ctx.createLinearGradient(0,0,ax*768/distance,ay*768/distance);
-    for (let i = 0; i <= 24; i++) gradient.addColorStop(i/24,color(i*768*(width-1)/(24*560),0));
+    let gradient = null;
+    if (!effectPreview) {
+      const ax = 560/((width-1)*sx), ay = 208/((height-1)*sy);
+      const distance = ax*ax+ay*ay;
+      gradient = ctx.createLinearGradient(0,0,ax*768/distance,ay*768/distance);
+      for (let i = 0; i <= 24; i++) gradient.addColorStop(i/24,color(i*768*(width-1)/(24*560),0));
+    }
     layout.displays.forEach((panel,index) => {
       const [x,y,w,h] = panel.rect.map((n,i) => n*(i%2 ? sy : sx));
       ctx.save();
       ctx.beginPath(); ctx.rect(x,y,w,h); ctx.clip();
-      if (effectPreview) ctx.drawImage(effectPreview,0,0,width*sx,height*sy);
+      if (effectPreview) ctx.drawImage(effectPreview.panels[index],x,y,w,h);
       else { ctx.fillStyle = gradient; ctx.fillRect(x,y,w,h); }
       ctx.fillStyle = '#111a218c'; ctx.fillRect(x,y,w,Math.min(h,18*scale));
       ctx.fillStyle = '#fff';
@@ -595,6 +639,7 @@
   };
   stage.onpointermove = event => {
     if (!drag) return;
+    invalidatePreview();
     const [x,y] = pointAt(event);
     const panel = geometry();
     if (drag.kind === 'lcd-move' && panel) {
@@ -629,6 +674,7 @@
     const arrow = { ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1] }[event.key];
     if (!panel || !arrow) return;
     event.preventDefault();
+    invalidatePreview();
     const [x,y,w,h] = panel.rect;
     const step = event.shiftKey ? 5 : 1;
     panel.rect = fitRect(x+arrow[0]*step,y+arrow[1]*step,w,h);
@@ -673,13 +719,26 @@
   };
   byId('brightness').oninput = event => { layout.brightness = Number(event.target.value); byId('percent').value = `${layout.brightness}%`; };
   byId('animation').onclick = () => {
-    if (effectPreview) { effectPreview.close(); effectPreview = null; playing = false; }
+    if (effectPreview || previewPending) { invalidatePreview(); playing = false; }
     playing = !playing; sync();
   };
   byId('preview-saved-effect').onclick = () => {
+    invalidatePreview();
+    previewPending = true;
     byId('status').textContent = 'Đang tạo ảnh xem trước…';
-    window.parent.postMessage({type:'signalrust-preview-layout-effect'}, location.origin);
+    window.parent.postMessage({type:'signalrust-preview-layout-effect', layout, generation:++previewGeneration}, location.origin);
   };
+  const previewInputs = new Set([...rectFields,'lcd-rotation','canvas-width','canvas-height','board-x','board-y',
+    'board-width','board-angle','board-flip','x','y','count']);
+  document.querySelector('aside').addEventListener('change', event => {
+    if (previewInputs.has(event.target.id)) invalidatePreview();
+  }, true);
+  byId('brightness').addEventListener('input', invalidatePreview);
+  const previewButtons = new Set(['add-display','bind-display','arrange-displays','lcd-center','remove-lcd',
+    'add','remove','add-vertex','remove-vertex']);
+  document.querySelector('aside').addEventListener('click', event => {
+    if (previewButtons.has(event.target.id)) invalidatePreview();
+  }, true);
   byId('add').onclick = () => {
     const port = byId('available').value;
     if (!port) return;
@@ -718,8 +777,6 @@
     window.addEventListener('message', async event => {
       if (event.source !== window.parent || event.origin !== location.origin) return;
       if (event.data?.type === 'signalrust-layout' && checkLayout(event.data.layout)) {
-        effectPreview?.close();
-        effectPreview = null;
         configure(event.data.layout);
       }
       if (event.data?.type === 'signalrust-layout-result') byId('status').textContent = event.data.message;
@@ -728,13 +785,20 @@
         syncDisplays();
         if (event.data.message) byId('status').textContent = event.data.message;
       }
-      if (event.data?.type === 'signalrust-layout-preview' && event.data.image instanceof Blob) {
+      if (event.data?.type === 'signalrust-layout-preview' && event.data.generation === previewGeneration) {
+        const { frame, generation, error: failure } = event.data;
         try {
-          const image = await createImageBitmap(event.data.image);
-          if (effectPreview) effectPreview.close();
-          effectPreview = image; playing = false; sync();
+          if (failure) throw new Error(failure);
+          const panels = await Promise.all(frame.panels.map(png => createImageBitmap(
+            new Blob([Uint8Array.from(png)],{ type:'image/png' })
+          )));
+          if (generation !== previewGeneration) { panels.forEach(bitmap => bitmap.close()); return; }
+          previewPending = false;
+          effectPreview = { ...frame, panels }; playing = false; sync();
           byId('status').textContent = 'Đang xem một khung hình của hiệu ứng đã lưu. Chọn Phát để trở về hoạt ảnh bố trí.';
-        } catch (error) { byId('status').textContent = error.message; }
+        } catch (error) {
+          if (generation === previewGeneration) { previewPending = false; byId('status').textContent = error.message; }
+        }
       }
     });
     new ResizeObserver(() => window.parent.postMessage({

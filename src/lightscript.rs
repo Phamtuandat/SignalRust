@@ -87,6 +87,7 @@ pub struct Inputs {
 struct Raster {
     coordinates: Vec<[f64; 2]>,
     colors: Vec<Color>,
+    order: Vec<usize>,
     style: Option<(String, [u8; 4])>,
     screen: Option<ScreenCanvas>,
 }
@@ -132,13 +133,15 @@ impl Lightscript {
             .screen
             .as_ref()
             .map(|_| ScreenCanvas::new(script.size, &coordinates));
+        let (coordinates, order) = if screen_canvas.is_some() {
+            (Vec::new(), Vec::new())
+        } else {
+            index_samples(&coordinates)
+        };
         let raster = Rc::new(RefCell::new(Raster {
-            colors: if screen_canvas.is_some() {
-                Vec::new()
-            } else {
-                vec![[0; 3]; coordinates.len()]
-            },
+            colors: vec![[0; 3]; coordinates.len()],
             coordinates,
+            order,
             style: None,
             screen: screen_canvas,
         }));
@@ -295,11 +298,32 @@ impl Lightscript {
             screen.sample(pixels, brightness);
             return Ok(());
         }
-        for (pixel, source) in pixels.iter_mut().zip(&raster.colors) {
+        for (pixel, &index) in pixels.iter_mut().zip(&raster.order) {
+            let source = raster.colors[index];
             *pixel = source.map(|channel| (u16::from(channel) * brightness / 100) as u8);
         }
         Ok(())
     }
+}
+
+fn index_samples(coordinates: &[[f64; 2]]) -> (Vec<[f64; 2]>, Vec<usize>) {
+    let mut output: Vec<_> = coordinates
+        .iter()
+        .enumerate()
+        .map(|(index, &[x, y])| ([y as u32, x as u32], index))
+        .collect();
+    output.sort_unstable_by_key(|&(point, _)| point);
+    let mut order = vec![0; output.len()];
+    let mut unique = Vec::new();
+    let mut previous = None;
+    for ([y, x], index) in output {
+        if previous != Some([y, x]) {
+            unique.push([f64::from(x) + 0.5, f64::from(y) + 0.5]);
+            previous = Some([y, x]);
+        }
+        order[index] = unique.len() - 1;
+    }
+    (unique, order)
 }
 
 impl Raster {
@@ -352,13 +376,47 @@ impl Raster {
             return;
         }
         let [inv_a, inv_b, inv_c, inv_d] = [d, -c, -b, a].map(|value| value / determinant);
-        for (&[sx, sy], pixel) in self.coordinates.iter().zip(&mut self.colors) {
+        // Coordinates are row-major. Only visit rows touched by the transformed rectangle.
+        let corners = [
+            [start_x, start_y],
+            [end_x, start_y],
+            [start_x, end_y],
+            [end_x, end_y],
+        ]
+        .map(|[x, y]| [a * x + c * y + tx, b * x + d * y + ty]);
+        let (start, end, min_x, max_x) = if corners.iter().flatten().all(|v| v.is_finite()) {
+            let bounds = |axis| {
+                let points = corners.iter().map(|point| point[axis]);
+                (
+                    points.clone().fold(f64::INFINITY, f64::min) - 0.5,
+                    points.fold(f64::NEG_INFINITY, f64::max) + 0.5,
+                )
+            };
+            let (min_y, max_y) = bounds(1);
+            let (min_x, max_x) = bounds(0);
+            let start = self.coordinates.partition_point(|point| point[1] < min_y);
+            let end = self.coordinates.partition_point(|point| point[1] <= max_y);
+            (start, end, min_x, max_x)
+        } else {
+            (0, self.coordinates.len(), f64::NEG_INFINITY, f64::INFINITY)
+        };
+        for (&[sx, sy], pixel) in self.coordinates[start..end]
+            .iter()
+            .zip(&mut self.colors[start..end])
+        {
+            if sx < min_x || sx > max_x {
+                continue;
+            }
             let offset_x = sx - tx;
             let offset_y = sy - ty;
             let local_x = inv_a * offset_x + inv_b * offset_y;
             let local_y = inv_c * offset_x + inv_d * offset_y;
             if (start_x..end_x).contains(&local_x) && (start_y..end_y).contains(&local_y) {
-                blend(pixel, [r, g, blue], opacity);
+                if opacity == 255 {
+                    *pixel = [r, g, blue];
+                } else {
+                    blend(pixel, [r, g, blue], opacity);
+                }
             }
         }
     }
@@ -367,6 +425,41 @@ impl Raster {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_pixels_keep_output_order_after_clipped_transformed_drawing() {
+        let script = Script::parse(
+            r#"<canvas id="sample" width="4" height="4"></canvas><script>
+            const ctx = document.getElementById('sample').getContext('2d');
+            ctx.fillStyle = '#0000ff';
+            ctx.fillRect(0, 0, 4, 4);
+            ctx.translate(4, 0);
+            ctx.scale(-1, 1);
+            ctx.fillStyle = '#ff0000';
+            ctx.fillRect(0, 0, 2, 4);
+            ctx.resetTransform();
+            ctx.globalAlpha = .5;
+            ctx.fillStyle = '#00ff00';
+            ctx.fillRect(0, 0, 4, 1);
+            </script>"#,
+            "layers.html",
+        )
+        .unwrap();
+        let points = [[1.0, 1.0], [0.0, 1.0], [0.0, 0.0], [1.0, 1.0], [1.0, 0.0]];
+        let mut effect = Lightscript::new(&script, points, Inputs::default()).unwrap();
+        let mut pixels = [[0; 3]; 5];
+        effect.draw(Duration::ZERO, 100, &mut pixels).unwrap();
+        assert_eq!(
+            pixels,
+            [
+                [255, 0, 0],
+                [0, 0, 255],
+                [0, 128, 127],
+                [255, 0, 0],
+                [127, 128, 0]
+            ]
+        );
+    }
 
     #[test]
     fn frame_budget_tolerates_descheduling_but_caps_cpu_and_wall_time() {

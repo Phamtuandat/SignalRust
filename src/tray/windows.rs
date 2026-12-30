@@ -344,7 +344,11 @@ impl App {
                     self.status(&status);
                     self.update_controls();
                 }
-                Ok(None) => (),
+                Ok(None) => {
+                    if playback.refresh_ready() {
+                        self.status("Lighting running.");
+                    }
+                }
                 Err(error) => self.status(&format!("Could not check lighting status: {error}")),
             }
         }
@@ -385,7 +389,8 @@ impl App {
             config: self.settings.config.clone(),
             playback: match &self.playback {
                 Some(playback) if playback.stopping() => "stopping",
-                Some(_) => "playing",
+                Some(playback) if playback.ready() => "playing",
+                Some(_) => "starting",
                 None => "stopped",
             },
             message: self.playback_message.clone(),
@@ -442,7 +447,7 @@ impl App {
             ) {
                 Ok(playback) => {
                     self.playback = Some(playback);
-                    self.status("Lighting running.");
+                    self.status("Starting lighting…");
                 }
                 Err(error) => self.status(&format!("Could not start lighting: {error}")),
             }

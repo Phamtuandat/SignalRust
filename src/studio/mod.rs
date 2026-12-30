@@ -306,14 +306,23 @@ pub(crate) fn standalone(mut args: impl Iterator<Item = String>) -> Result<(), B
             status.message = message;
             status.playback = "stopped";
         }
+        if let Some(current) = &mut player
+            && current.refresh_ready()
+        {
+            status.playback = "playing";
+            status.message = "Lighting running.".into();
+        }
         if player.is_none() && std::mem::take(&mut restart) {
             match playback::Playback::start(&executable, &status.config) {
                 Ok(next) => {
                     player = Some(next);
-                    status.playback = "playing";
+                    status.playback = "starting";
                     status.message.clear();
                 }
-                Err(issue) => status.message = issue.to_string(),
+                Err(issue) => {
+                    status.message = issue.to_string();
+                    status.playback = "stopped";
+                }
             }
         }
         if let Ok(request) = requests.recv_timeout(Duration::from_millis(150)) {
@@ -332,6 +341,11 @@ pub(crate) fn standalone(mut args: impl Iterator<Item = String>) -> Result<(), B
                     if let Some(current) = &mut player {
                         current.stop();
                         status.playback = "stopping";
+                    } else if restart {
+                        status.playback = "starting";
+                        status.message.clear();
+                    } else {
+                        status.playback = "stopped";
                     }
                     Ok(())
                 }

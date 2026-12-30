@@ -8,6 +8,8 @@ if (entryToken) {
 }
 const token = entryToken || sessionStorage.getItem('signalrust-token') || '';
 const model = { profiles: [], status: null, project: null, effects: [], selected: null, parameters: {}, previewId: 0, previewUrl: '', layout: null };
+const layoutNames = { 'layouts/cmk75.json': 'CMK75 only', 'layouts/msi-b760m.json': 'MSI motherboard only', 'layouts/msi-cmk75.json': 'MSI motherboard + CMK75' };
+let pendingOutput = '';
 
 async function api(path, value) {
   const headers = { 'X-SignalRust-Token': token };
@@ -40,11 +42,18 @@ function notice(message = '') {
 function updateStatus(status) {
   model.status = status;
   const state = status.playback || 'stopped';
-  const word = { stopped: 'Stopped', playing: 'Lighting active', stopping: 'Restoring lighting' };
+  const word = { stopped: 'Stopped', starting: 'Starting lighting', playing: 'Lighting active', stopping: 'Restoring lighting' };
   byId('playback-dot').className = `playback-dot ${state}`;
   byId('playback-status').textContent = word[state] || state;
   byId('playback-status').title = status.message || '';
-  byId('stop').disabled = state !== 'playing';
+  byId('stop').disabled = state !== 'playing' && state !== 'starting';
+  if (pendingOutput && state === 'playing') {
+    notice(`Lighting active on ${pendingOutput}.`);
+    pendingOutput = '';
+  } else if (pendingOutput && state === 'stopped' && status.message) {
+    notice(status.message);
+    pendingOutput = '';
+  }
   byId('profile').disabled = state !== 'stopped' || !model.profiles.length;
   byId('connection').textContent = 'Local session connected';
   document.querySelector('.connection-dot').classList.add('live');
@@ -69,6 +78,12 @@ function selectOptions(element, choices, selected) {
   if (selected !== undefined) element.value = selected;
 }
 
+function activeLayoutName(layout) {
+  if (layout.device === 'keyboard') return 'CMK75 only';
+  const device = layout.device === 'msi' ? 'MSI motherboard' : 'Corsair Lighting Node Pro';
+  return device + (layout.keyboard ? ' + CMK75' : ' only');
+}
+
 async function loadProject() {
   const response = await api('project');
   model.project = response.project || null;
@@ -88,9 +103,9 @@ async function loadProject() {
     notice(response.error);
     return;
   }
-  const choices = [{ key: '', label: 'Current profile layout' }];
+  const choices = [{ key: '', label: `Current profile · ${activeLayoutName(model.project.selectedLayout)}` }];
   for (const name of Object.keys(model.project.layouts)) {
-    choices.push({ key: name, label: name.split('/').at(-1).replace('.json', '') });
+    choices.push({ key: name, label: layoutNames[name] || name.split('/').at(-1).replace('.json', '') });
   }
   selectOptions(byId('layout-choice'), choices, '');
   byId('fps').value = model.project.fps;
@@ -207,12 +222,30 @@ async function renderPreview() {
 
 async function save(play) {
   const value = draft();
+  const selected = byId('layout-choice').selectedOptions[0];
+  const output = value.layout ? selected.textContent : activeLayoutName(model.project.selectedLayout);
   await api('playback', value);
   model.project.effect = value.effect;
   model.project.parameters = { ...value.parameters };
-  if (value.layout) model.layout = null;
-  if (play) updateStatus(await api('start', {}));
-  notice(play ? 'Saved. The selected effect will play after the previous session stops.' : 'Playback settings saved.');
+  if (value.layout) {
+    const active = await api('layout');
+    model.project.selectedLayout = active.layout;
+    byId('layout-choice').options[0].textContent = `Current profile · ${activeLayoutName(active.layout)}`;
+    model.layout = null;
+  }
+  if (!play) {
+    notice('Playback settings saved.');
+    return;
+  }
+  notice(`Starting lighting for ${output}…`);
+  try {
+    const status = await api('start', {});
+    pendingOutput = output;
+    updateStatus(status);
+  } catch (error) {
+    pendingOutput = '';
+    throw error;
+  }
 }
 
 async function scan() {
@@ -270,7 +303,7 @@ byId('reload').onclick = run(loadProject);
 byId('preview').onclick = renderPreview;
 byId('save').onclick = run(() => save(false));
 byId('apply').onclick = run(() => save(true));
-byId('stop').onclick = run(async () => updateStatus(await api('stop', {})));
+byId('stop').onclick = run(async () => { pendingOutput = ''; updateStatus(await api('stop', {})); });
 byId('reload-layout').onclick = run(loadLayout);
 byId('scan-devices').onclick = run(scan);
 byId('profile').onchange = run(async () => { await api('profile', byId('profile').value); await loadProject(); });

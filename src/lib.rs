@@ -281,11 +281,17 @@ pub fn drive_canvas(
         if let Some(controller) = keyboard.as_mut() {
             controller.start()?;
         }
-        play(fps, frames, |_, elapsed| {
+        play(fps, frames, |frame, elapsed| {
             draw(elapsed, pixels)?;
             send(&pixels[..strip_count])?;
             if let Some(controller) = keyboard.as_mut() {
                 controller.render(pixels[strip_count])?;
+            }
+            if frame == 0 && stop_on_stdin_close {
+                use std::io::Write;
+                let mut stdout = io::stdout().lock();
+                writeln!(stdout, "{}", studio::playback::READY_SIGNAL)?;
+                stdout.flush()?;
             }
             Ok(())
         })

@@ -12,10 +12,68 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const FRAME_BUDGET: Duration = Duration::from_millis(200);
+const MAX_FRAME_WALL_TIME: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy)]
+struct Deadline {
+    started: Instant,
+    thread_started: Option<Duration>,
+}
+
+impl Deadline {
+    fn start() -> Self {
+        Self {
+            started: Instant::now(),
+            thread_started: thread_time(),
+        }
+    }
+
+    fn expired(self) -> bool {
+        let wall = self.started.elapsed();
+        if wall <= FRAME_BUDGET {
+            return false;
+        }
+        let cpu = self
+            .thread_started
+            .and_then(|start| thread_time()?.checked_sub(start));
+        over_budget(wall, cpu)
+    }
+}
+
+fn over_budget(wall: Duration, cpu: Option<Duration>) -> bool {
+    wall > FRAME_BUDGET
+        && (wall >= MAX_FRAME_WALL_TIME || cpu.is_none_or(|time| time > FRAME_BUDGET))
+}
+
+#[cfg(windows)]
+fn thread_time() -> Option<Duration> {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: the pseudo-handle and all four output pointers are valid on this thread.
+    let read = unsafe {
+        GetThreadTimes(
+            GetCurrentThread(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    let units =
+        |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+    (read != 0).then(|| Duration::from_nanos((units(kernel) + units(user)).saturating_mul(100)))
+}
+
+#[cfg(not(windows))]
+fn thread_time() -> Option<Duration> {
+    None
+}
 
 pub struct Lightscript {
     context: Context,
-    deadline: Rc<Cell<Instant>>,
+    deadline: Rc<Cell<Deadline>>,
     raster: Rc<RefCell<Raster>>,
     inputs: Inputs,
 }
@@ -60,9 +118,9 @@ impl Lightscript {
         let runtime = Runtime::new().map_err(io::Error::other)?;
         runtime.set_memory_limit(32 * 1024 * 1024);
         runtime.set_max_stack_size(512 * 1024);
-        let deadline = Rc::new(Cell::new(Instant::now() + FRAME_BUDGET));
+        let deadline = Rc::new(Cell::new(Deadline::start()));
         let interrupt = Rc::clone(&deadline);
-        runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() > interrupt.get())));
+        runtime.set_interrupt_handler(Some(Box::new(move || interrupt.get().expired())));
         let context = Context::full(&runtime).map_err(io::Error::other)?;
         let coordinates: Vec<_> = points
             .into_iter()
@@ -89,7 +147,7 @@ impl Lightscript {
             "id": script.canvas_id, "width": script.size[0], "height": script.size[1],
             "parameters": script.parameters, "screen": script.needs_screen, "audio": script.needs_audio,
         }))?;
-        deadline.set(Instant::now() + FRAME_BUDGET);
+        deadline.set(Deadline::start());
         context.with(|ctx| -> io::Result<()> {
             let draw = Function::new(
                 ctx.clone(),
@@ -188,7 +246,7 @@ impl Lightscript {
             .as_mut()
             .map(|source| source.frame(time))
             .transpose()?;
-        self.deadline.set(Instant::now() + FRAME_BUDGET);
+        self.deadline.set(Deadline::start());
         self.context.with(|ctx| -> io::Result<()> {
             if let Some(frame) = frame {
                 let publish: Function = ctx
@@ -309,6 +367,15 @@ impl Raster {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_budget_tolerates_descheduling_but_caps_cpu_and_wall_time() {
+        let ms = Duration::from_millis;
+        assert!(!over_budget(ms(650), Some(ms(12))));
+        assert!(over_budget(ms(650), Some(ms(201))));
+        assert!(over_budget(ms(2000), Some(ms(12))));
+        assert!(over_budget(ms(201), None));
+    }
     use std::collections::BTreeMap;
 
     #[test]

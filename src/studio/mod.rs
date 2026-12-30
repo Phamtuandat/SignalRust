@@ -189,6 +189,7 @@ impl Controller {
                 json_response(crate::devices::probe_msi(index)?)
             }
             (Method::Get, "/api/displays") => json_response(crate::screen::displays()?),
+            (Method::Get, "/api/lcd-targets") => json_response(crate::lcd::inventory()?),
             (Method::Get, "/api/diagnostics") => json_response(playback::diagnostics()),
             (Method::Post, "/api/output-test") => self.edit(request, |path, color| {
                 self.command(Command::Test(path.to_owned(), color))

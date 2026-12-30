@@ -55,7 +55,7 @@
           </div>
         </section>
         <section id="page-layout" hidden>
-          <div class="page-header"><div><h1>Device layout</h1><p>Adjust placement, strip paths, LED counts, and brightness for the active layout.</p></div><button id="reload-layout" class="secondary">Reload layout</button></div>
+          <div class="page-header"><div><h1>Device and LCD layout</h1><p>Arrange LCD regions, LED strips, and the keyboard on one lighting canvas.</p></div><button id="reload-layout" class="secondary">Reload layout</button></div>
           <div class="settings-grid workspace-section">
             <section class="settings-card"><h2>Active layout</h2><label for="active-layout">Layout file</label><select id="active-layout"></select><div class="actions"><button class="primary" id="use-layout" disabled>Use layout</button><button class="secondary" id="export-layout" disabled>Export JSON</button></div><p id="layout-path" class="path"></p></section>
             <form class="settings-card" id="create-layout"><h2>New layout</h2><label for="layout-name">Name</label><input type="text" id="layout-name" maxlength="64" required><label for="layout-file">Import JSON (optional)</label><input type="file" id="layout-file" accept=".json,application/json"><button class="secondary" type="submit">Create layout</button></form>

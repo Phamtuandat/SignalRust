@@ -8,6 +8,8 @@ use std::time::Duration;
 #[cfg(windows)]
 #[path = "screen_windows.rs"]
 mod windows;
+#[cfg(windows)]
+pub(crate) use windows::DpiContext;
 
 pub const WIDTH: usize = 160;
 pub const HEIGHT: usize = 100;
@@ -211,6 +213,8 @@ pub struct Display {
     pub width: i32,
     pub height: i32,
     pub primary: bool,
+    pub id: Option<String>,
+    pub name: String,
 }
 
 pub fn displays() -> io::Result<Vec<Display>> {

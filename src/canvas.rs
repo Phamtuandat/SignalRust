@@ -1,4 +1,5 @@
 use crate::devices::Family;
+use crate::lcd;
 use crate::lighting::{Color, Effect, HUE_CYCLE};
 use crate::{invalid, msi, node_pro};
 use serde::{Deserialize, Serialize};
@@ -52,22 +53,27 @@ struct KeyboardPlacement {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Canvas {
-    pub device: Family,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<Family>,
     size: [u16; 2],
     brightness: u8,
     #[serde(default)]
     zones: Vec<Zone>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     keyboard: Option<KeyboardPlacement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    displays: Vec<lcd::Placement>,
 }
 
 pub struct MappedCanvas {
-    pub device: Family,
+    pub device: Option<Family>,
     pub counts: [usize; 3],
     pub keyboard: bool,
     brightness: u16,
     positions: Vec<u16>,
     coordinates: Vec<[f64; 2]>,
+    pub size: [u16; 2],
+    pub panels: Vec<lcd::Panel>,
 }
 
 impl Canvas {
@@ -97,12 +103,20 @@ impl Canvas {
                 "canvas needs at most 3 strip zones and a brightness between 0 and 100",
             ));
         }
-        if self.device == Family::Keyboard && self.keyboard.is_none() {
+        lcd::validate(&self.displays, self.size)?;
+        if self.device == Some(Family::Keyboard) && self.keyboard.is_none() {
             return Err(invalid("keyboard canvas needs a keyboard placement"));
         }
-        if self.device != Family::Keyboard && self.zones.is_empty() {
+        if matches!(self.device, Some(Family::Msi | Family::Corsair)) && self.zones.is_empty() {
             return Err(invalid(
                 "MSI and Corsair canvas layouts need at least one strip zone",
+            ));
+        }
+        if self.device.is_none()
+            && (self.displays.is_empty() || self.keyboard.is_some() || !self.zones.is_empty())
+        {
+            return Err(invalid(
+                "an LCD-only canvas needs at least one LCD and no LED devices",
             ));
         }
         if let Some(board) = &self.keyboard
@@ -117,14 +131,17 @@ impl Canvas {
         }
         let mut zones = [None; 3];
         for zone in &self.zones {
+            let device = self
+                .device
+                .ok_or_else(|| invalid("LED zones require a controller"))?;
             let slot = zone
                 .port
-                .slot(self.device)
+                .slot(device)
                 .ok_or_else(|| invalid("port does not belong to the selected device"))?;
             if zones[slot].replace(zone).is_some() {
                 return Err(invalid("each port can appear only once in a canvas"));
             }
-            let max_leds = match (self.device, slot) {
+            let max_leds = match (device, slot) {
                 (_, 2) => 1,
                 (Family::Msi, _) => msi::MAX_LEDS_PER_HEADER,
                 (Family::Corsair, _) => node_pro::MAX_LEDS,
@@ -148,7 +165,7 @@ impl Canvas {
         }
 
         let counts = zones.map(|zone| zone.map_or(0, |zone| zone.leds));
-        if self.device == Family::Corsair {
+        if self.device == Some(Family::Corsair) {
             node_pro::Layout::new(counts[0], counts[1])?;
         }
         let mut positions =
@@ -184,6 +201,8 @@ impl Canvas {
             brightness: u16::from(self.brightness),
             positions,
             coordinates,
+            size: self.size,
+            panels: self.displays.iter().map(lcd::Panel::new).collect(),
         })
     }
 
@@ -209,7 +228,8 @@ impl Canvas {
         self.map()?;
         Effect::parse(effect_name)?;
         let payload =
-            serde_json::to_string(&serde_json::json!({"layout":self,"effect":effect_name}))?;
+            serde_json::to_string(&serde_json::json!({"layout":self,"effect":effect_name}))?
+                .replace('<', "\\u003c");
         let html = include_str!("../ui/canvas.html").replace("<!-- CANVAS_DATA -->", &payload);
         let mut file = File::options().write(true).create_new(true).open(output)?;
         file.write_all(html.as_bytes())?;

@@ -313,8 +313,11 @@ pub fn save_output(path: &Path, output: Output) -> io::Result<()> {
     let playback = playback_table(&mut doc)?;
     let keyboard = output
         .keyboard
-        .filter(|_| mapped.device != Family::Keyboard && mapped.keyboard);
-    for (key, index) in [("device", output.device), ("keyboard", keyboard)] {
+        .filter(|_| mapped.device != Some(Family::Keyboard) && mapped.keyboard);
+    for (key, index) in [
+        ("device", output.device.filter(|_| mapped.device.is_some())),
+        ("keyboard", keyboard),
+    ] {
         if let Some(index) = index {
             playback.insert(key, index_item(index)?);
         } else {
@@ -322,10 +325,10 @@ pub fn save_output(path: &Path, output: Output) -> io::Result<()> {
         }
     }
     for (key, enabled) in [
-        ("zones", output.zones && mapped.device == Family::Msi),
+        ("zones", output.zones && mapped.device == Some(Family::Msi)),
         (
             "arduino",
-            output.arduino && mapped.device == Family::Corsair,
+            output.arduino && mapped.device == Some(Family::Corsair),
         ),
     ] {
         if enabled {
@@ -576,13 +579,13 @@ fn select_layout(
     if previous.is_err() || previous.is_ok_and(|layout| layout.device != next.device) {
         table.remove("device");
     }
-    if next.device == Family::Keyboard || !next.keyboard {
+    if next.device == Some(Family::Keyboard) || !next.keyboard {
         table.remove("keyboard");
     }
-    if next.device != Family::Msi {
+    if next.device != Some(Family::Msi) {
         table.remove("zones");
     }
-    if next.device != Family::Corsair {
+    if next.device != Some(Family::Corsair) {
         table.remove("arduino");
     }
     table.insert("layout", value(choice));

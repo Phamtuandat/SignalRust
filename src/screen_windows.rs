@@ -5,24 +5,27 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors, GdiFlush, GetDC, GetMonitorInfoW,
-    HALFTONE, HBITMAP, HDC, HGDIOBJ, HMONITOR, MONITORINFO, ReleaseDC, SRCCOPY, SelectObject,
-    SetBrushOrgEx, SetStretchBltMode, StretchBlt,
+    DIB_RGB_COLORS, DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICEW, DeleteDC, DeleteObject,
+    EnumDisplayDevicesW, EnumDisplayMonitors, GdiFlush, GetDC, GetMonitorInfoW, HALFTONE, HBITMAP,
+    HDC, HGDIOBJ, HMONITOR, MONITORINFOEXW, ReleaseDC, SRCCOPY, SelectObject, SetBrushOrgEx,
+    SetStretchBltMode, StretchBlt,
 };
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::EDD_GET_DEVICE_INTERFACE_NAME;
 
 struct Monitor {
     id: HMONITOR,
     bounds: RECT,
     primary: bool,
+    device: [u16; 32],
 }
 
-struct DpiContext(DPI_AWARENESS_CONTEXT);
+pub(crate) struct DpiContext(DPI_AWARENESS_CONTEXT);
 
 impl DpiContext {
-    fn enter() -> io::Result<Self> {
+    pub(crate) fn enter() -> io::Result<Self> {
         // Thread-local DPI context makes monitor bounds and desktop pixels agree.
         let previous =
             unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -39,12 +42,10 @@ impl Drop for DpiContext {
     }
 }
 
-fn monitor_info(id: HMONITOR) -> Option<MONITORINFO> {
-    let mut info = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    (unsafe { GetMonitorInfoW(id, &mut info) } != 0).then_some(info)
+fn monitor_info(id: HMONITOR) -> Option<MONITORINFOEXW> {
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    (unsafe { GetMonitorInfoW(id, &mut info.monitorInfo) } != 0).then_some(info)
 }
 
 unsafe extern "system" fn collect(id: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> i32 {
@@ -53,8 +54,9 @@ unsafe extern "system" fn collect(id: HMONITOR, _: HDC, _: *mut RECT, list: LPAR
         let monitors = unsafe { &mut *(list as *mut Vec<Monitor>) };
         monitors.push(Monitor {
             id,
-            bounds: info.rcMonitor,
-            primary: info.dwFlags & 1 != 0,
+            bounds: info.monitorInfo.rcMonitor,
+            primary: info.monitorInfo.dwFlags & 1 != 0,
+            device: info.szDevice,
         });
     }
     1
@@ -82,15 +84,58 @@ pub fn displays() -> io::Result<Vec<Display>> {
     Ok(enumerate()?
         .into_iter()
         .enumerate()
-        .map(|(index, monitor)| Display {
-            index,
-            x: monitor.bounds.left,
-            y: monitor.bounds.top,
-            width: monitor.bounds.right - monitor.bounds.left,
-            height: monitor.bounds.bottom - monitor.bounds.top,
-            primary: monitor.primary,
+        .map(|(index, monitor)| {
+            let (id, name) = display_identity(&monitor.device);
+            Display {
+                index,
+                x: monitor.bounds.left,
+                y: monitor.bounds.top,
+                width: monitor.bounds.right - monitor.bounds.left,
+                height: monitor.bounds.bottom - monitor.bounds.top,
+                primary: monitor.primary,
+                id,
+                name,
+            }
         })
         .collect())
+}
+
+fn display_identity(device: &[u16; 32]) -> (Option<String>, String) {
+    let mut found = None;
+    for index in 0.. {
+        let mut info = DISPLAY_DEVICEW {
+            cb: size_of::<DISPLAY_DEVICEW>() as u32,
+            ..Default::default()
+        };
+        if unsafe {
+            EnumDisplayDevicesW(
+                device.as_ptr(),
+                index,
+                &mut info,
+                EDD_GET_DEVICE_INTERFACE_NAME,
+            )
+        } == 0
+        {
+            break;
+        }
+        if info.StateFlags & DISPLAY_DEVICE_ACTIVE == 0 {
+            continue;
+        }
+        let path = from_wide(&info.DeviceID);
+        if path.is_empty() || found.is_some() {
+            return (None, from_wide(device));
+        }
+        found = Some((Some(path), from_wide(&info.DeviceString)));
+    }
+    found.unwrap_or_else(|| (None, from_wide(device)))
+}
+
+fn from_wide(text: &[u16]) -> String {
+    let end = text
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(text.len());
+    String::from_utf16_lossy(&text[..end])
 }
 
 pub struct Capture {
@@ -171,6 +216,7 @@ impl Capture {
         let _dpi = DpiContext::enter()?;
         let bounds = monitor_info(self.monitor)
             .ok_or_else(|| failed("read the selected monitor bounds"))?
+            .monitorInfo
             .rcMonitor;
         // GDI owns the backing storage. Flush before reading the 32-bit DIB pixels.
         let pixels = unsafe {

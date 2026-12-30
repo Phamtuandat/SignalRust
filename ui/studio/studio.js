@@ -55,7 +55,7 @@ function updateStatus(status) {
   byId('start').disabled = !model.project?.selectedLayout;
   byId('stop').hidden = state === 'stopped';
   byId('stop').disabled = state !== 'playing' && state !== 'starting';
-  byId('test-output').disabled = state !== 'stopped' || !model.project?.selectedLayout;
+  byId('test-output').disabled = state !== 'stopped' || !model.project?.selectedLayout?.device;
   if (pendingOutput && state === 'playing') {
     notice(`Lighting active on ${pendingOutput}.`);
     pendingOutput = '';
@@ -88,9 +88,12 @@ function selectOptions(element, choices, selected) {
 }
 
 function activeLayoutName(layout) {
-  if (layout.device === 'keyboard') return 'CMK75 only';
-  const device = layout.device === 'msi' ? 'MSI motherboard' : 'Corsair Lighting Node Pro';
-  return device + (layout.keyboard ? ' + CMK75' : ' only');
+  const count = layout.displays?.length || 0;
+  const lcd = `${count} LCD${count === 1 ? '' : 's'}`;
+  if (!layout.device) return lcd;
+  const device = layout.device === 'msi' ? 'MSI motherboard' : layout.device === 'keyboard' ? 'CMK75' : 'Corsair Lighting Node Pro';
+  const combined = layout.device !== 'keyboard' && layout.keyboard ? device + ' + CMK75' : device;
+  return combined + (count ? ' + ' + lcd : combined === device ? ' only' : '');
 }
 
 function layoutLabel(name) {
@@ -171,7 +174,9 @@ function loadConfiguration() {
   updateInputFields();
   const layout = model.project?.selectedLayout;
   const output = configuration?.output;
-  byId('output-submit').disabled = !layout || !output;
+  byId('output-submit').disabled = !layout?.device || !output;
+  byId('primary-label').hidden = !layout?.device;
+  byId('primary-endpoint').hidden = !layout?.device;
   renderOutputLayout();
   byId('primary-label').textContent = layout?.device === 'keyboard' ? 'Keyboard endpoint' : 'Primary endpoint';
   byId('primary-endpoint').value = output?.device ?? '';
@@ -190,6 +195,7 @@ function renderOutputLayout() {
   const ports = layout?.device === 'msi' ? ['JARGB1', 'JARGB2', 'JRGB1'] : ['Channel 1', 'Channel 2'];
   const labels = ports.flatMap((port, index) => counts[index] ? [`${port} · ${counts[index]} ${counts[index] === 1 ? 'LED' : 'LEDs'}`] : []);
   if (layout?.keyboard) labels.push('CMK75 · 1 zone');
+  if (layout?.displays?.length) labels.push(`${layout.displays.length} LCD output${layout.displays.length === 1 ? '' : 's'}`);
   byId('led-counts').textContent = labels.join(' / ');
 }
 
@@ -315,6 +321,7 @@ async function save(play) {
   const output = value.layout ? selected.textContent : activeLayoutName(model.project.selectedLayout);
   await edit('playback', value);
   model.project.effect = value.effect;
+  model.project.fps = value.fps;
   model.project.parameters = { ...value.parameters };
   if (value.layout) {
     const active = await api('layout');
@@ -456,17 +463,41 @@ const editor = byId('layout-editor');
 function sendLayout() {
   if (model.layout) editor.contentWindow?.postMessage({ type: 'signalrust-layout', layout: model.layout.layout }, location.origin);
 }
+
+async function sendDisplays(reportEmpty = false) {
+  try {
+    const displays = await api('lcd-targets');
+    const message = reportEmpty && !displays.length ? 'Chưa phát hiện màn Windows hoặc LCD USB tương thích.' : '';
+    editor.contentWindow?.postMessage({ type:'signalrust-displays', displays, message }, location.origin);
+  } catch (error) {
+    editor.contentWindow?.postMessage({ type:'signalrust-layout-result', message:error.message }, location.origin);
+  }
+}
+
 async function loadLayout() {
   model.layout = await api('layout');
   editor.hidden = false;
   byId('layout-path').textContent = model.layout.file;
   byId('export-layout').disabled = false;
   if (!editor.hasAttribute('src')) editor.src = '/layout-editor';
-  else sendLayout();
+  else { sendLayout(); await sendDisplays(); }
 }
 window.addEventListener('message', async (event) => {
   if (event.origin !== location.origin || event.source !== editor.contentWindow) return;
-  if (event.data?.type === 'signalrust-layout-ready') sendLayout();
+  if (event.data?.type === 'signalrust-layout-ready') { sendLayout(); await sendDisplays(); }
+  if (event.data?.type === 'signalrust-scan-displays') await sendDisplays(true);
+  if (event.data?.type === 'signalrust-editor-size' && Number.isFinite(event.data.height)) {
+    editor.style.height = `${Math.max(735, Math.min(2400,event.data.height))}px`;
+  }
+  if (event.data?.type === 'signalrust-preview-layout-effect' && model.project) {
+    try {
+      const { effect, fps, parameters } = model.project;
+      const image = await api('preview', { effect, fps, parameters });
+      editor.contentWindow.postMessage({type:'signalrust-layout-preview', image},location.origin);
+    } catch (error) {
+      editor.contentWindow.postMessage({type:'signalrust-layout-result', message:error.message},location.origin);
+    }
+  }
   if (event.data?.type === 'signalrust-save-layout' && model.layout) {
     let message;
     try {
@@ -477,6 +508,7 @@ window.addEventListener('message', async (event) => {
         model.project.ledCounts = saved.ledCounts;
         byId('layout-choice').options[0].textContent = `Current profile · ${activeLayoutName(saved.layout)}`;
         loadConfiguration();
+        updateStatus(model.status);
       } else {
         await loadProject();
       }

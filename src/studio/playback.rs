@@ -7,7 +7,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-pub(crate) const READY_SIGNAL: &str = "SignalRust first HID frame sent";
+pub(crate) const READY_SIGNAL: &str = "SignalRust first output frame sent";
 
 pub struct Playback {
     child: Child,
@@ -33,7 +33,7 @@ impl Playback {
             .arg("canvas")
             .arg(layout)
             .arg(format!("{r:02x}{g:02x}{b:02x}"))
-            .args(["--fps", "20", "--frames", "40"]);
+            .args(["--fps", "20", "--frames", "40", "--leds-only"]);
         for (flag, index) in [
             ("--device", playback.device),
             ("--keyboard", playback.keyboard),

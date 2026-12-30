@@ -3,6 +3,7 @@ mod canvas;
 mod devices;
 mod hid_reports;
 mod keyboard;
+mod lcd;
 mod light_resources;
 mod lighting;
 mod lightscript;
@@ -136,6 +137,7 @@ pub struct CanvasOptions {
     pub frames: Option<u64>,
     pub dry_run: bool,
     pub live_inputs: bool,
+    pub capture_display: Option<usize>,
     pub stop_on_stdin_close: bool,
     pub zones: bool,
     pub arduino: bool,
@@ -149,7 +151,7 @@ fn canvas(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> 
         .next()
         .ok_or_else(|| invalid("specify a color or effect"))?;
     let effect = Effect::parse(&name)?;
-    let layout = Canvas::read(Path::new(&path))?.map()?;
+    let mut layout = Canvas::read(Path::new(&path))?.map()?;
     let mut selected = None;
     let mut keyboard_index = None;
     let mut fps = 30u32;
@@ -161,15 +163,16 @@ fn canvas(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> 
     while let Some(option) = args.next() {
         match option.as_str() {
             "--device" => selected = Some(number(args.next(), "HID endpoint index")?),
-            "--keyboard" if layout.keyboard && layout.device != Family::Keyboard => {
+            "--keyboard" if layout.keyboard && layout.device != Some(Family::Keyboard) => {
                 keyboard_index = Some(number(args.next(), "keyboard endpoint index")?);
             }
             "--fps" => fps = number(args.next(), "frame rate")?,
             "--frames" => frames = Some(number(args.next(), "frame count")?),
             "--dry-run" => dry_run = true,
             "--stop-on-stdin-close" => stop_on_stdin_close = true,
-            "--zones" if layout.device == Family::Msi => zones = true,
-            "--arduino" if layout.device == Family::Corsair => arduino = true,
+            "--leds-only" if layout.device.is_some() => layout.panels.clear(),
+            "--zones" if layout.device == Some(Family::Msi) => zones = true,
+            "--arduino" if layout.device == Some(Family::Corsair) => arduino = true,
             _ => {
                 return Err(invalid(format!(
                     "unsupported option {option} for the selected canvas"
@@ -185,13 +188,26 @@ fn canvas(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> 
         frames,
         dry_run,
         live_inputs: false,
+        capture_display: None,
         stop_on_stdin_close,
         zones,
         arduino,
     };
+    let display_positions: Vec<_> = layout
+        .panels
+        .iter()
+        .flat_map(|panel| panel.points(layout.size))
+        .map(|[x, y]| (x * 560.0 + y * 208.0).floor() as usize)
+        .collect();
     drive_canvas(&layout, options, |elapsed, pixels| {
         let phase = (elapsed.as_millis() * 90 / 1000 % HUE_CYCLE as u128) as usize;
         layout.draw(effect, phase, pixels);
+        let led_count = layout.counts.iter().sum::<usize>() + usize::from(layout.keyboard);
+        for (pixel, &position) in pixels[led_count..].iter_mut().zip(&display_positions) {
+            *pixel = effect
+                .shade(position, phase)
+                .map(|channel| (u16::from(channel) * layout.brightness() / 100) as u8);
+        }
         Ok(())
     })
 }
@@ -213,6 +229,7 @@ pub fn drive_canvas(
         frames,
         dry_run,
         live_inputs,
+        capture_display,
         stop_on_stdin_close,
         zones,
         arduino,
@@ -220,22 +237,24 @@ pub fn drive_canvas(
     if !(1..=60).contains(&fps) || frames == Some(0) {
         return Err(invalid("frame rate must be 1–60 and frame count must be positive").into());
     }
-    if keyboard_index.is_some() && (!layout.keyboard || layout.device == Family::Keyboard)
-        || zones && layout.device != Family::Msi
-        || arduino && layout.device != Family::Corsair
+    if keyboard_index.is_some() && (!layout.keyboard || layout.device == Some(Family::Keyboard))
+        || zones && layout.device != Some(Family::Msi)
+        || arduino && layout.device != Some(Family::Corsair)
+        || selected.is_some() && layout.device.is_none()
     {
         return Err(invalid("device options do not match the canvas layout").into());
     }
     let [first, second, rgb] = layout.counts;
     let strip_count = first + second + rgb;
-    let mut pixels = [[0; 3]; msi::MAX_LEDS_PER_HEADER * 2 + 2];
-    let pixels = &mut pixels[..strip_count + usize::from(layout.keyboard)];
+    let led_count = strip_count + usize::from(layout.keyboard);
+    let display_pixels = layout.panels.iter().map(lcd::Panel::pixels).sum::<usize>();
+    let mut pixels = vec![[0; 3]; led_count + display_pixels];
     if dry_run {
         let frames = frames.unwrap_or(240);
         let start = Instant::now();
         let mut rendered = 0;
         let mut render = |elapsed| {
-            draw(elapsed, pixels)?;
+            draw(elapsed, &mut pixels)?;
             black_box(&*pixels);
             rendered += 1;
             Ok::<(), io::Error>(())
@@ -248,10 +267,21 @@ pub fn drive_canvas(
                 render(frame_time(frame, fps))?;
             }
         }
+        let output = if let Some(device) = layout.device {
+            format!("{led_count} canvas LEDs on {device:?}")
+        } else {
+            "LCD-only canvas".to_owned()
+        };
+        let displays = if layout.panels.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " · {} LCDs, {display_pixels} sampled LCD pixels",
+                layout.panels.len()
+            )
+        };
         println!(
-            "{} canvas LEDs on {:?} · {rendered} frames in {:.3} s (no USB I/O)",
-            pixels.len(),
-            layout.device,
+            "{output}{displays} · {rendered} frames in {:.3} s (no USB I/O)",
             start.elapsed().as_secs_f64()
         );
         return Ok(());
@@ -269,8 +299,13 @@ pub fn drive_canvas(
         ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed))?;
     }
 
+    let mut displays = if layout.panels.is_empty() {
+        None
+    } else {
+        Some(lcd::Outputs::open(&layout.panels, capture_display)?)
+    };
     let mut keyboard = if layout.keyboard {
-        let index = if layout.device == Family::Keyboard {
+        let index = if layout.device == Some(Family::Keyboard) {
             selected
         } else {
             keyboard_index
@@ -280,27 +315,33 @@ pub fn drive_canvas(
         None
     };
     let mut run = |send: &mut dyn FnMut(&[lighting::Color]) -> io::Result<()>| {
+        let mut announced = false;
         if let Some(controller) = keyboard.as_mut() {
             controller.start()?;
         }
-        play(fps, frames, |frame, elapsed| {
-            draw(elapsed, pixels)?;
+        play(fps, frames, |_, elapsed| {
+            draw(elapsed, &mut pixels)?;
             send(&pixels[..strip_count])?;
             if let Some(controller) = keyboard.as_mut() {
                 controller.render(pixels[strip_count])?;
             }
-            if frame == 0 && stop_on_stdin_close {
+            let ready = match &mut displays {
+                Some(displays) => displays.present(&pixels[led_count..])?,
+                None => true,
+            };
+            if ready && !announced && stop_on_stdin_close {
                 use std::io::Write;
                 let mut stdout = io::stdout().lock();
                 writeln!(stdout, "{}", studio::playback::READY_SIGNAL)?;
                 stdout.flush()?;
+                announced = true;
             }
             Ok(())
         })
     };
 
     let result = match layout.device {
-        Family::Msi => {
+        Some(Family::Msi) => {
             let device = Family::Msi.open(selected)?;
             let mut controller = msi::Controller::new(device, [first, second], rgb != 0, zones)?;
             let direct_requested = controller.per_led();
@@ -325,14 +366,14 @@ pub fn drive_canvas(
             });
             with_restore(result, controller.restore())
         }
-        Family::Corsair => {
+        Some(Family::Corsair) => {
             let channels = Layout::new(first, second)?;
             let device = Family::Corsair.open(selected)?;
             let mut controller = Controller::new(device, arduino);
             let result = run(&mut |pixels| controller.render(channels, pixels));
             with_restore(result, controller.restore(channels))
         }
-        Family::Keyboard => run(&mut |_| Ok(())),
+        Some(Family::Keyboard) | None => run(&mut |_| Ok(())),
     };
     let restore = keyboard
         .as_ref()

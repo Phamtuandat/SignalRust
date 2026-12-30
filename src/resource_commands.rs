@@ -88,20 +88,31 @@ pub fn play(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
     let (script, source) = configured_script(&config)?;
     let mut effect = Lightscript::new(
         &script,
-        layout.coordinates(),
+        layout.coordinates().chain(
+            layout
+                .panels
+                .iter()
+                .flat_map(|panel| panel.points(layout.size)),
+        ),
         configured_inputs(&config, &script)?,
     )?;
     println!("{} · {}", script.title, source.display());
     let options = CanvasOptions {
-        selected: playback.device,
-        keyboard: playback.keyboard,
+        selected: playback.device.filter(|_| layout.device.is_some()),
+        keyboard: playback.keyboard.filter(|_| layout.device.is_some()),
         fps: playback.fps,
         frames,
         dry_run,
         live_inputs: uses_live_inputs(&config, &script),
+        capture_display: match &config.screen {
+            Some(crate::screen::Config::Desktop { monitor, .. }) if script.needs_screen => {
+                Some(*monitor)
+            }
+            _ => None,
+        },
         stop_on_stdin_close,
-        zones: playback.zones,
-        arduino: playback.arduino,
+        zones: playback.zones && layout.device.is_some(),
+        arduino: playback.arduino && layout.device.is_some(),
     };
     drive_canvas(&layout, options, |elapsed, pixels| {
         effect.draw(elapsed, layout.brightness(), pixels)

@@ -7,13 +7,23 @@ SignalRust controls lighting over USB HID. It samples colors from a 2D canvas at
 Extract the Windows x64 release to the folder you want to keep and open `signalrust-tray.exe`. SignalRust opens Studio in your default browser using a local-only connection managed by the tray app. If the default browser fails to open Studio, SignalRust can open it in an installed copy of Chrome or Firefox. [Download the Windows x64 release](https://github.com/Phamtuandat/SignalRust/releases/latest)
 
 - **Effects** searches and filters the local library, renders downloadable PNG previews, and edits or resets effect parameters. Select **MSI motherboard + CMK75** to send the effect to both devices. **Save** updates the profile. **Apply & play** also starts playback and reports active lighting after SignalRust sends the first frame.
-- **Layout** selects, copies, imports, and exports JSON layouts. Use the editor to move devices and strip points or adjust LED counts and brightness. Reapply the effect to use the new placement during playback.
+- **Layout** selects, copies, imports, and exports JSON layouts. Place LEDs and LCD regions on one canvas, then reapply the effect to use the new placement.
 - **Devices** lists USB HID endpoints and configures the controller used by each output. It includes a two-second color test that restores device settings, read-only MSI report diagnostics, and logs from the last playback session. Stop playback before testing LEDs or reading MSI reports.
 - **Inputs** configures Windows desktop capture and system audio, as well as local PNG images and WAV files. When the profile leaves these inputs unset, Windows uses the primary display and default audio output for effects that require them.
 - **Profiles** switches between packaged and custom profiles, copies the active profile, and imports or exports TOML. Set the search order for local Effects directories, `.nupkg` packages, and the installed SignalRGB library. Studio keeps named profiles beside its default TOML and new layouts in the active profile's `layouts` folder. Imported profiles resolve relative paths from their new location.
 - **Settings** controls whether SignalRust minimizes to the tray on close and starts with Windows in the tray.
 
 Studio uses `config.toml` next to the Windows executable by default. To select a custom TOML, open **Tray settings** from the SignalRust tray icon and use **Browse**. From a source checkout, run `cargo run --locked --release -- studio --config config.toml` and open the URL it prints. Keep the Studio command running while using the browser page.
+
+### LCD layout and playback
+
+1. On Windows, open **Layout** and choose **Quét lại màn hình** to find LCD outputs. Select a display and choose **Thêm LCD**. For HDMI and DisplayPort screens, use the Windows **Extend** display mode.
+2. Drag each LCD region or enter its exact X, Y, width, and height. Use the corner handle to resize, arrow keys to nudge, Shift with an arrow key to move five units, and **Xếp theo Windows** to position desktop displays from their Windows arrangement. You can lock proportions, rotate the LCD content, and set the canvas size. Hold Shift and drag a strip point to move the entire LED strip.
+3. Save the layout, then choose **Apply & play** or **Play profile**. Each LCD shows the region under its rectangle, while LEDs sample from the same effect frame. **Stop lighting** ends playback. You can also press **Esc** when using a fullscreen desktop LCD output.
+
+Fullscreen desktop output uses the connected monitor identity saved in the layout. The main screen requires **Cho phép phủ màn chính** on its LCD region. When running Screen Ambience, choose a different display for capture and LCD output to avoid feedback.
+
+USB output supports the Turing Smart Screen 3.5-inch Rev A with serial identity `USB35INCHIPSV2`. Close the vendor app so SignalRust can open the serial port. The USB panel shows the most recent frame its connection can deliver and retains its last image when playback stops. Other USB LCD models need a matching driver. [Turing Rev A protocol](https://github.com/slipalison/bezel/blob/main/docs/reverse-engineering/protocol-turing-rev-a.md)
 
 ### Windows tray settings
 
